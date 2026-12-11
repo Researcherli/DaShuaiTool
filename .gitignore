@@ -1,0 +1,39 @@
+# ---- 构建产物 ----
+build/
+out-vs/
+out/
+bin/
+obj/
+
+# ---- CMake 生成 ----
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+*.ninja
+.ninja_deps
+.ninja_log
+deploy_script.cmake
+
+# ---- Qt Creator / IDE ----
+.qtcreator/
+*.user
+*.user.*
+.vs/
+.vscode/
+*.pro.user
+*.autosave
+
+# ---- 编译中间产物 ----
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+*.exe
+
+# ---- 系统 ----
+Thumbs.db
+.DS_Store
+desktop.ini
