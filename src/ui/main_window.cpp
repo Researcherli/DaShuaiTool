@@ -134,7 +134,10 @@ void MainWindow::setupRoutes()
     m_sidebar->populate(ModuleRegistry::instance().sidebarModules());
     connect(m_sidebar, &Sidebar::navigateRequested, this, &MainWindow::navigateTo);
 
-    navigateTo(QStringLiteral("home"));
+    // 恢复到上次停留的页面，首次启动回到主页
+    const QString lastPage =
+        SettingsStore::instance().string(QStringLiteral("window/lastPage"), QStringLiteral("home"));
+    navigateTo(m_router->hasPage(lastPage) ? lastPage : QStringLiteral("home"));
 }
 
 void MainWindow::showPage(const QString &id)
@@ -216,6 +219,7 @@ void MainWindow::changeEvent(QEvent *event)
 void MainWindow::closeEvent(QCloseEvent *event)
 {
     SettingsStore::instance().setBytes(QStringLiteral("window/geometry"), saveGeometry());
+    SettingsStore::instance().setString(QStringLiteral("window/lastPage"), m_currentId);
     SettingsStore::instance().sync();
     QMainWindow::closeEvent(event);
 }

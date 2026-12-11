@@ -178,6 +178,33 @@ if (-not (Test-Path $ZipPath)) { Fail "打包失败" }
 $sizeMb = [math]::Round((Get-Item $ZipPath).Length / 1MB, 1)
 Write-Host "产物：$ZipPath（$sizeMb MB）" -ForegroundColor Green
 
+# ---------------------------------------------------------------- 安装包
+Write-Step "生成安装程序"
+$isccCandidates = @(
+    (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
+    "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+    "C:\Program Files\Inno Setup 6\ISCC.exe"
+)
+$iscc = $null
+foreach ($candidate in $isccCandidates) {
+    if (Test-Path $candidate) { $iscc = $candidate; break }
+}
+
+$SetupPath = $null
+if ($iscc) {
+    $issFile = Join-Path $PSScriptRoot "installer.iss"
+    if (-not (Test-Path $issFile)) { Fail "找不到 installer.iss" }
+    & $iscc "/DMyAppVersion=$Version" "/DMyAppDir=$Stage" "/DMyOutputDir=$DistDir" $issFile | Out-Null
+    if ($LASTEXITCODE -ne 0) { Fail "Inno Setup 编译失败" }
+
+    $SetupPath = Join-Path $DistDir "DaSTo-$Version-setup.exe"
+    if (-not (Test-Path $SetupPath)) { Fail "安装包未生成：$SetupPath" }
+    $setupMb = [math]::Round((Get-Item $SetupPath).Length / 1MB, 1)
+    Write-Host "安装包：$SetupPath（$setupMb MB）" -ForegroundColor Green
+} else {
+    Write-Warning "未找到 Inno Setup，跳过安装包生成（只产出便携版 zip）"
+}
+
 if ($NoPublish) {
     Write-Step "已跳过发布（-NoPublish）"
     exit 0
@@ -236,11 +263,18 @@ $notesFile = Join-Path $env:TEMP "dasto-release-notes.md"
     "### 变更"
     $commits
     ""
-    "### 运行"
-    "解压后双击 ``$AppName.exe``。目标平台 Windows 10/11 x64，已内置 Qt 与 VC 运行库。"
+    "### 安装"
+    "下载 ``DaSTo-$Version-setup.exe`` 运行安装。程序会安装到当前用户目录，不需要管理员权限。"
+    ""
+    "### 便携版"
+    "``DaSTo-$Version-win64.zip`` 解压即用，无需安装。"
 ) | Set-Content -Path $notesFile -Encoding UTF8
 
-& $GhExe release create $tag $ZipPath --repo $Repo --title "$tag" --notes-file $notesFile
+$PublishAssets = @()
+if ($SetupPath) { $PublishAssets += $SetupPath }
+$PublishAssets += $ZipPath
+
+& $GhExe release create $tag $PublishAssets --repo $Repo --title "$tag" --notes-file $notesFile
 if ($LASTEXITCODE -ne 0) { Fail "创建 Release 失败" }
 
 Remove-Item $notesFile -Force -ErrorAction SilentlyContinue

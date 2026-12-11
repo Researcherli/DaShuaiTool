@@ -474,6 +474,44 @@ void SettingsPage::installUpdate(const QString &filePath)
 {
     QString source = filePath;
 
+    const QString fileName = QFileInfo(source).fileName();
+    const QString appPath = QCoreApplication::applicationFilePath();
+    if (appPath.isEmpty()) {
+        applyState(State::Failed, QStringLiteral("无法定位当前程序路径"));
+        return;
+    }
+
+    // 安装包：静默安装后重启，交给安装器覆盖文件
+    if (fileName.contains(QStringLiteral("setup"), Qt::CaseInsensitive)) {
+        const QString scriptPath =
+            QFileInfo(source).absolutePath() + QStringLiteral("/apply_update.bat");
+
+        QFile script(scriptPath);
+        if (!script.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+            applyState(State::Failed, QStringLiteral("无法创建更新脚本"));
+            return;
+        }
+
+        QTextStream stream(&script);
+        stream.setEncoding(QStringConverter::Utf8);
+        stream << "@echo off\r\n";
+        stream << "timeout /t 2 /nobreak >nul\r\n";
+        stream << "start /wait \"\" \"" << QDir::toNativeSeparators(source)
+               << "\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS\r\n";
+        stream << "start \"\" \"" << QDir::toNativeSeparators(appPath) << "\"\r\n";
+        stream << "del \"%~f0\"\r\n";
+        script.close();
+
+        applyState(State::Ready);
+
+        QProcess::startDetached(QStringLiteral("cmd.exe"),
+                                {QStringLiteral("/c"), QDir::toNativeSeparators(scriptPath)});
+
+        if (QWidget *top = window())
+            top->close();
+        return;
+    }
+
     // 压缩包先解压，再取里面的可执行文件
     if (source.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive)) {
         const QString unpackDir = QFileInfo(source).absolutePath() + QStringLiteral("/unpacked");
@@ -497,12 +535,6 @@ void SettingsPage::installUpdate(const QString &filePath)
             return;
         }
         source = QDir(unpackDir).filePath(candidates.first());
-    }
-
-    const QString appPath = QCoreApplication::applicationFilePath();
-    if (appPath.isEmpty()) {
-        applyState(State::Failed, QStringLiteral("无法定位当前程序路径"));
-        return;
     }
 
     const QString scriptPath = QFileInfo(source).absolutePath() + QStringLiteral("/apply_update.bat");

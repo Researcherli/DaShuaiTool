@@ -138,12 +138,13 @@ void UpdateService::handleCheckReply(QNetworkReply *reply)
         return;
     }
 
-    // 优先独立可执行文件，其次是压缩包
+    // 优先安装包，其次独立可执行文件，最后压缩包
     const QJsonArray assets = root.value(QStringLiteral("assets")).toArray();
     QJsonObject picked;
     for (const QJsonValue &value : assets) {
         const QJsonObject asset = value.toObject();
-        if (looksLikeAsset(asset.value(QStringLiteral("name")).toString(), QStringLiteral(".exe"))) {
+        if (looksLikeAsset(asset.value(QStringLiteral("name")).toString(),
+                           QStringLiteral("-setup.exe"))) {
             picked = asset;
             break;
         }
@@ -151,7 +152,18 @@ void UpdateService::handleCheckReply(QNetworkReply *reply)
     if (picked.isEmpty()) {
         for (const QJsonValue &value : assets) {
             const QJsonObject asset = value.toObject();
-            if (looksLikeAsset(asset.value(QStringLiteral("name")).toString(), QStringLiteral(".zip"))) {
+            if (looksLikeAsset(asset.value(QStringLiteral("name")).toString(),
+                               QStringLiteral(".exe"))) {
+                picked = asset;
+                break;
+            }
+        }
+    }
+    if (picked.isEmpty()) {
+        for (const QJsonValue &value : assets) {
+            const QJsonObject asset = value.toObject();
+            if (looksLikeAsset(asset.value(QStringLiteral("name")).toString(),
+                               QStringLiteral(".zip"))) {
                 picked = asset;
                 break;
             }
