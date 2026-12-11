@@ -496,8 +496,10 @@ void SettingsPage::installUpdate(const QString &filePath)
         stream.setEncoding(QStringConverter::Utf8);
         stream << "@echo off\r\n";
         stream << "timeout /t 2 /nobreak >nul\r\n";
-        stream << "start /wait \"\" \"" << QDir::toNativeSeparators(source)
-               << "\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS\r\n";
+        // 安装器需要管理员权限，用 runas 启动（会弹一次 UAC）
+        stream << "powershell -NoProfile -WindowStyle Hidden -Command \"Start-Process -FilePath '"
+               << QDir::toNativeSeparators(source)
+               << "' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Verb RunAs -Wait\"\r\n";
         stream << "start \"\" \"" << QDir::toNativeSeparators(appPath) << "\"\r\n";
         stream << "del \"%~f0\"\r\n";
         script.close();
@@ -507,8 +509,7 @@ void SettingsPage::installUpdate(const QString &filePath)
         QProcess::startDetached(QStringLiteral("cmd.exe"),
                                 {QStringLiteral("/c"), QDir::toNativeSeparators(scriptPath)});
 
-        if (QWidget *top = window())
-            top->close();
+        // 不主动退出：安装器的 CloseApplications 会在开始时关闭本程序
         return;
     }
 

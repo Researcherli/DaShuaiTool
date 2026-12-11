@@ -28,11 +28,16 @@ AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}/releases
 VersionInfoVersion={#MyAppVersion}
-DefaultDirName={localappdata}\Programs\{#MyAppName}
+; 管理员模式的标准安装位置；已装过旧版本时会沿用上次的目录
+DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
-; 用户级安装：不需要管理员权限，自动更新时也能直接覆盖文件
-PrivilegesRequired=lowest
+; 允许用户在安装向导里自选安装目录
+DisableDirPage=no
+UsePreviousAppDir=yes
+; 部分机器的用户级 TEMP 权限异常，普通权限无法解压；
+; 统一请求管理员权限，保证安装与升级都能完成
+PrivilegesRequired=admin
 OutputDir={#MyOutputDir}
 OutputBaseFilename=DaSTo-{#MyAppVersion}-setup
 Compression=lzma2
@@ -50,7 +55,7 @@ RestartApplications=no
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
+Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional icons:"
 
 [Files]
 Source: "{#MyAppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
