@@ -78,11 +78,6 @@ void registerSampleModules()
         QStringLiteral("clipboard"), QStringLiteral("剪贴板历史"),
         QStringLiteral("记录最近复制的内容，支持搜索、收藏与一键回填。"),
         QStringLiteral("clipboard"), 50, QColor(0x22, 0xC3, 0xE6)));
-
-    registry.add(std::make_unique<MetadataModule>(
-        QStringLiteral("system-info"), QStringLiteral("系统信息"),
-        QStringLiteral("查看硬件占用、磁盘空间与开机启动项，快速定位卡顿来源。"),
-        QStringLiteral("cpu"), 60, QColor(0x38, 0xBD, 0xF8)));
 }
 
 } // namespace dsto

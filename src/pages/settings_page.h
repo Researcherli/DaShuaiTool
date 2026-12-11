@@ -12,6 +12,7 @@ namespace dsto {
 
 class GlassCard;
 class PillButton;
+class ThinProgressBar;
 class UpdateService;
 
 /// 设置页：在线更新、外观切换、版本信息。
@@ -47,7 +48,7 @@ private:
     QLabel *m_updateState = nullptr;
     QLabel *m_updateNotes = nullptr;
     QLabel *m_versionValue = nullptr;
-    QWidget *m_progress = nullptr;
+    ThinProgressBar *m_progress = nullptr;
     PillButton *m_checkButton = nullptr;
     PillButton *m_installButton = nullptr;
     QList<PillButton *> m_themeButtons;

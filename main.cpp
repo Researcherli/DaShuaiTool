@@ -1,10 +1,14 @@
 #include "app/theme.h"
+#include "core/module_registry.h"
 #include "modules/sample_modules.h"
+#include "modules/system_info_module.h"
 #include "ui/main_window.h"
 
 #include <QApplication>
 #include <QGuiApplication>
 #include <QTimer>
+
+#include <memory>
 
 int main(int argc, char *argv[])
 {
@@ -39,6 +43,7 @@ int main(int argc, char *argv[])
 
     // 注册功能模块：新增工具只需在这里加一行
     dsto::registerSampleModules();
+    dsto::ModuleRegistry::instance().add(std::make_unique<dsto::SystemInfoModule>());
 
     dsto::MainWindow window;
     window.show();

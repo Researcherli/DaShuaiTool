@@ -5,6 +5,7 @@
 #include "core/update_service.h"
 #include "ui/widgets/glass_card.h"
 #include "ui/widgets/pill_button.h"
+#include "ui/widgets/thin_progress_bar.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -27,45 +28,6 @@ namespace dsto {
 namespace {
 
 const QColor kWhite(255, 255, 255);
-
-/// 极简进度条：6px 高，圆角，跟随主题色
-class ProgressStrip : public QWidget
-{
-public:
-    explicit ProgressStrip(QWidget *parent = nullptr)
-        : QWidget(parent)
-    {
-        setFixedHeight(6);
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    }
-
-    void setValue(qreal value)
-    {
-        m_value = qBound(0.0, value, 1.0);
-        update();
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        const Palette &palette = Theme::instance().palette();
-
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        painter.setPen(Qt::NoPen);
-
-        painter.setBrush(palette.surface);
-        painter.drawRoundedRect(QRectF(0, 0, width(), height()), 3.0, 3.0);
-
-        if (m_value > 0.001) {
-            painter.setBrush(palette.accent);
-            painter.drawRoundedRect(QRectF(0, 0, width() * m_value, height()), 3.0, 3.0);
-        }
-    }
-
-private:
-    qreal m_value = 0.0;
-};
 
 /// 圆角图标底座
 class IconBadge : public QWidget
@@ -138,8 +100,8 @@ SettingsPage::SettingsPage(QWidget *parent)
         if (total <= 0)
             return;
         const qreal ratio = qreal(received) / qreal(total);
-        if (auto *strip = static_cast<ProgressStrip *>(m_progress))
-            strip->setValue(ratio);
+        if (m_progress)
+            m_progress->setValue(ratio);
         m_updateState->setText(QStringLiteral("正在下载… %1%").arg(int(ratio * 100.0)));
     });
 
@@ -223,7 +185,7 @@ void SettingsPage::build()
     m_updateNotes->setVisible(false);
     updateCard->body()->addWidget(m_updateNotes);
 
-    m_progress = new ProgressStrip(updateCard);
+    m_progress = new ThinProgressBar(updateCard);
     m_progress->setVisible(false);
     updateCard->body()->addWidget(m_progress);
 
@@ -422,11 +384,10 @@ void SettingsPage::applyState(State state, const QString &message)
     const bool showInstall = (state == State::Available || state == State::Downloading
                               || state == State::Ready);
 
-    if (auto *strip = static_cast<ProgressStrip *>(m_progress))
-        strip->setVisible(state == State::Downloading);
-    if (state != State::Downloading && m_progress) {
-        if (auto *strip = static_cast<ProgressStrip *>(m_progress))
-            strip->setValue(0.0);
+    if (m_progress) {
+        m_progress->setVisible(state == State::Downloading);
+        if (state != State::Downloading)
+            m_progress->setValue(0.0);
     }
 
     m_installButton->setVisible(showInstall);

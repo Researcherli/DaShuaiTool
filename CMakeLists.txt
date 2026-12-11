@@ -24,6 +24,8 @@ set(DSTO_SOURCES
     src/core/router.cpp
     src/core/settings_store.h
     src/core/settings_store.cpp
+    src/core/system_info.h
+    src/core/system_info.cpp
     src/core/update_service.h
     src/core/update_service.cpp
 
@@ -51,6 +53,10 @@ set(DSTO_SOURCES
     src/ui/widgets/section_header.cpp
     src/ui/widgets/feature_tile.h
     src/ui/widgets/feature_tile.cpp
+    src/ui/widgets/arc_progress.h
+    src/ui/widgets/arc_progress.cpp
+    src/ui/widgets/thin_progress_bar.h
+    src/ui/widgets/thin_progress_bar.cpp
 
     src/pages/home_page.h
     src/pages/home_page.cpp
@@ -58,9 +64,13 @@ set(DSTO_SOURCES
     src/pages/placeholder_page.cpp
     src/pages/settings_page.h
     src/pages/settings_page.cpp
+    src/pages/system_info_page.h
+    src/pages/system_info_page.cpp
 
     src/modules/sample_modules.h
     src/modules/sample_modules.cpp
+    src/modules/system_info_module.h
+    src/modules/system_info_module.cpp
 )
 
 qt_add_executable(DaSTo
