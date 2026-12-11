@@ -41,6 +41,23 @@ void Router::cancelPendingAnimation()
     m_effectPage = nullptr;
 }
 
+void Router::preload(const QString &id)
+{
+    if (!m_host || m_pages.contains(id))
+        return;
+
+    const auto it = m_factories.constFind(id);
+    if (it == m_factories.constEnd())
+        return;
+
+    QWidget *page = it.value()(m_host);
+    if (!page)
+        return;
+
+    m_host->addWidget(page);
+    m_pages.insert(id, page);
+}
+
 bool Router::navigate(const QString &id, bool animated)
 {
     if (!m_host)

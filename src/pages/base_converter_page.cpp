@@ -9,6 +9,7 @@
 
 #include <QClipboard>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -52,6 +53,19 @@ BaseConverterPage::BaseConverterPage(QWidget *parent)
     build();
     setValue(0x1A2B3C4DULL);
     refreshTheme();
+
+    // 调试参数：--bits=64 --value=0x... 可直接指定初始状态
+    for (const QString &argument : QCoreApplication::arguments()) {
+        if (argument.startsWith(QStringLiteral("--bits="))) {
+            const int bits = argument.mid(7).toInt();
+            const int index = m_widthCombo ? m_widthCombo->findData(bits) : -1;
+            if (index >= 0)
+                m_widthCombo->setCurrentIndex(index);
+        } else if (argument.startsWith(QStringLiteral("--value="))) {
+            if (m_input)
+                m_input->setText(argument.mid(8));
+        }
+    }
 
     connect(&Theme::instance(), &Theme::changed, this, &BaseConverterPage::refreshTheme);
 }
@@ -137,11 +151,13 @@ QWidget *BaseConverterPage::buildValueCard(QWidget *parent)
 
         auto *tag = makeLabel(name, 11, QFont::Bold, Role::Faint, row);
         tag->setFixedWidth(40);
+        tag->setAlignment(Qt::AlignTop | Qt::AlignLeft);
         line->addWidget(tag, 0, Qt::AlignTop);
 
         auto *value = makeLabel(QString(), 14, QFont::Normal, Role::Text, row);
         value->setTextInteractionFlags(Qt::TextSelectableByMouse);
         value->setWordWrap(true);
+        value->setAlignment(Qt::AlignTop | Qt::AlignLeft);
         line->addWidget(value, 1);
 
         auto *copy = new IconButton(QStringLiteral("copy"), 26, 13, row);
@@ -171,6 +187,9 @@ QWidget *BaseConverterPage::buildValueCard(QWidget *parent)
     auto bin = addBaseRow(QStringLiteral("BIN"));
     m_binValue = bin.second;
     card->body()->addWidget(bin.first);
+
+    // 卡片高度由同一行右侧卡片决定，多余空间留在底部，避免各行被拉开
+    card->body()->addStretch(1);
 
     return card;
 }
@@ -211,7 +230,8 @@ QWidget *BaseConverterPage::buildOpCard(QWidget *parent)
     row->setSpacing(10);
 
     m_opA = makeLineEdit(QStringLiteral("A"), card);
-    m_opA->setMaximumWidth(190);
+    m_opA->setMinimumWidth(210);
+    m_opA->setMaximumWidth(230);
     row->addWidget(m_opA);
 
     m_opType = new QComboBox(card);
@@ -223,7 +243,8 @@ QWidget *BaseConverterPage::buildOpCard(QWidget *parent)
     row->addWidget(m_opType);
 
     m_opB = makeLineEdit(QStringLiteral("B"), card);
-    m_opB->setMaximumWidth(190);
+    m_opB->setMinimumWidth(210);
+    m_opB->setMaximumWidth(230);
     m_opB->setText(QStringLiteral("0x0000000F"));
     row->addWidget(m_opB);
 
@@ -456,13 +477,24 @@ QString BaseConverterPage::hexText(quint64 value) const
 
 QString BaseConverterPage::binText(quint64 value) const
 {
-    QString bits;
+    // 每 32 位一行，避免 64 位时被 QLabel 自动换行拆得参差不齐
+    QStringList lines;
+    QString line;
+    int emitted = 0;
     for (int i = m_width - 1; i >= 0; --i) {
-        bits.append(((value >> i) & 1ULL) ? QLatin1Char('1') : QLatin1Char('0'));
+        line.append(((value >> i) & 1ULL) ? QLatin1Char('1') : QLatin1Char('0'));
+        ++emitted;
         if (i % 4 == 0 && i != 0)
-            bits.append(QLatin1Char(' '));
+            line.append(QLatin1Char(' '));
+        if (emitted % 32 == 0 && i != 0) {
+            lines << line.trimmed();
+            line.clear();
+        }
     }
-    return bits;
+    if (!line.trimmed().isEmpty())
+        lines << line.trimmed();
+
+    return lines.join(QLatin1Char('\n'));
 }
 
 void BaseConverterPage::refreshAll()

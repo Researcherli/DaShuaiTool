@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(DaSTo VERSION 0.1.8 LANGUAGES CXX)
+project(DaSTo VERSION 0.1.9 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,6 +42,8 @@ set(DSTO_SOURCES
     src/ui/sidebar.cpp
     src/ui/title_bar.h
     src/ui/title_bar.cpp
+    src/ui/splash.h
+    src/ui/splash.cpp
 
     src/ui/widgets/glass_card.h
     src/ui/widgets/glass_card.cpp
@@ -57,6 +59,8 @@ set(DSTO_SOURCES
     src/ui/widgets/feature_tile.cpp
     src/ui/widgets/bit_grid.h
     src/ui/widgets/bit_grid.cpp
+    src/ui/widgets/webview.h
+    src/ui/widgets/webview.cpp
     src/ui/widgets/arc_progress.h
     src/ui/widgets/arc_progress.cpp
     src/ui/widgets/thin_progress_bar.h
@@ -72,11 +76,15 @@ set(DSTO_SOURCES
     src/pages/system_info_page.cpp
     src/pages/base_converter_page.h
     src/pages/base_converter_page.cpp
+    src/pages/markdown_page.h
+    src/pages/markdown_page.cpp
 
     src/modules/system_info_module.h
     src/modules/system_info_module.cpp
     src/modules/base_converter_module.h
     src/modules/base_converter_module.cpp
+    src/modules/markdown_module.h
+    src/modules/markdown_module.cpp
 )
 
 # Windows 可执行文件图标（资源管理器与桌面快捷方式都会用它）
@@ -106,6 +114,12 @@ target_link_libraries(DaSTo
 if(WIN32)
     # DWM 圆角与深色边框
     target_link_libraries(DaSTo PRIVATE dwmapi)
+
+    # Edge WebView2：Markdown 预览用 Chromium 渲染
+    target_include_directories(DaSTo PRIVATE third_party/webview2/include)
+    target_link_libraries(
+        DaSTo PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/webview2/x64/WebView2Loader.dll.lib")
 endif()
 
 install(TARGETS DaSTo

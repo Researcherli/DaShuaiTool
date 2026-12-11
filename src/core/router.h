@@ -31,6 +31,11 @@ public:
     /// 切换到指定页面。首次访问时按需创建。
     bool navigate(const QString &id, bool animated = true);
 
+    /// 预先创建页面（不切换），用于启动后空闲时预热
+    void preload(const QString &id);
+
+    bool isLoaded(const QString &id) const { return m_pages.contains(id); }
+
     QString currentId() const { return m_currentId; }
     QWidget *currentPage() const;
 

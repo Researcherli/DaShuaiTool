@@ -266,7 +266,7 @@ QWidget *SettingsPage::buildAppearance()
     m_fontCombo = new QComboBox(fontCard);
     m_fontCombo->setCursor(Qt::PointingHandCursor);
     m_fontCombo->setFixedWidth(240);
-    m_fontCombo->addItem(QStringLiteral("默认（英文等宽 + 中文雅黑）"), QString());
+    m_fontCombo->addItem(QStringLiteral("默认（英文等宽 + 中文等宽）"), QString());
     for (const QString &family : Theme::availableFamilies())
         m_fontCombo->addItem(family, family);
     connect(m_fontCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {

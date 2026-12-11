@@ -224,10 +224,10 @@ QStringList Theme::fontFamilies() const
 
     static const QStringList fallbacks = {
         QStringLiteral("JetBrains Mono"),
+        QStringLiteral("Sarasa Mono SC"),
         QStringLiteral("Cascadia Mono"),
         QStringLiteral("Consolas"),
         QStringLiteral("Microsoft YaHei UI"),
-        QStringLiteral("Microsoft YaHei"),
     };
 
     for (const QString &fallback : fallbacks) {

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QColor>
+#include <QPainterPath>
+#include <QPixmap>
 #include <QPointF>
 #include <QWidget>
 
@@ -20,11 +22,18 @@ public:
 
 protected:
     void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
     void paintGlow(QPainter &painter, const QPointF &center, qreal radius, const QColor &color);
+    void rebuildCache();
 
     bool m_rounded = true;
+
+    // 渐变和光斑只跟尺寸、主题有关，缓存成位图后每次绘制只是贴图
+    QPixmap m_cache;
+    QSize m_cacheSize;
+    bool m_cacheValid = false;
 };
 
 } // namespace dsto

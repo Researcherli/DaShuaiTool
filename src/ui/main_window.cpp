@@ -15,6 +15,10 @@
 #include "ui/title_bar.h"
 
 #include <QApplication>
+#include <QTimer>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QTextStream>
 #include <QCloseEvent>
 #include <QHBoxLayout>
 #include <QMouseEvent>
@@ -53,6 +57,15 @@ MainWindow::MainWindow(QWidget *parent)
             m_chrome->setDarkFrame(Theme::instance().isDark());
         setWindowIcon(icons::icon(QStringLiteral("logo"), Theme::instance().palette().accent, 64));
     });
+
+    // 主界面稳定后空闲预热各页面：Markdown 的 Chromium 初始化最慢，预热后首次切换接近秒开
+    QTimer::singleShot(900, this, [this]() {
+        if (!m_router)
+            return;
+        m_router->preload(QStringLiteral("markdown"));
+        m_router->preload(QStringLiteral("base-converter"));
+        m_router->preload(QStringLiteral("system-info"));
+    });
 }
 
 MainWindow::~MainWindow()
@@ -89,6 +102,7 @@ void MainWindow::setupUi()
     m_pages = new QStackedWidget(m_mainView);
     mainLayout->addWidget(m_pages, 1);
 
+    m_body->addWidget(m_mainView);
     m_body->addWidget(m_mainView);
 
     connect(m_titleBar, &TitleBar::minimizeRequested, this, &QWidget::showMinimized);
@@ -238,6 +252,7 @@ void MainWindow::restoreWindowState()
 void MainWindow::showEvent(QShowEvent *event)
 {
     QMainWindow::showEvent(event);
+
 
     if (!m_chrome) {
         m_chrome = WindowChrome::attach(this);

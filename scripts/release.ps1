@@ -158,6 +158,16 @@ if ($crtDir) {
     Write-Warning "未找到 VC 运行库目录，目标机器需要自行安装 VC++ 2015-2022 运行时"
 }
 
+# ---------------------------------------------------------------- WebView2
+Write-Step "部署 WebView2 Loader"
+$webview2Loader = Join-Path $PSScriptRoot "..\third_party\webview2\x64\WebView2Loader.dll"
+if (Test-Path $webview2Loader) {
+    Copy-Item $webview2Loader $Stage -Force
+    Write-Host "已复制 WebView2Loader.dll（Markdown 预览依赖）"
+} else {
+    Fail "找不到 third_party\webview2\x64\WebView2Loader.dll"
+}
+
 # ---------------------------------------------------------------- 打包
 Write-Step "打包 zip"
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
