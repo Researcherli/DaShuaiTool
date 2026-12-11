@@ -397,6 +397,7 @@ QWidget *SettingsPage::buildUpdate()
 
     m_updateNotes = makeLabel(QString(), 12, QFont::Normal, Role::Muted, card);
     m_updateNotes->setWordWrap(true);
+    m_updateNotes->setTextFormat(Qt::RichText);
     m_updateNotes->setVisible(false);
     card->body()->addWidget(m_updateNotes);
 

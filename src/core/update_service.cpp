@@ -37,7 +37,7 @@ bool looksLikeAsset(const QString &name, const QString &suffix)
 }
 
 /// 默认走 GitHub 官方 API；设置 DSTO_UPDATE_API 可指向自建更新服务
-/// 把 GitHub 返回的 Markdown / HTML 说明整理成可读的多行纯文本
+/// 把 GitHub 返回的 Markdown / HTML 说明整理成适合展示的富文本
 QString simplifyNotes(const QString &raw)
 {
     if (raw.trimmed().isEmpty())
@@ -56,32 +56,49 @@ QString simplifyNotes(const QString &raw)
 
     QStringList lines;
     const QStringList rawLines = text.split(QLatin1Char('\n'));
-    for (QString line : rawLines) {
-        line = line.trimmed();
+    for (const QString &rawLine : rawLines) {
+        QString line = rawLine.trimmed();
         if (line.isEmpty())
             continue;
 
-        // 去掉 Markdown 标题、列表符号、引用符号
-        line.remove(QRegularExpression(QStringLiteral("^#{1,6}\\s*")));
-        line.remove(QRegularExpression(QStringLiteral("^[-*+]\\s+")));
-        line.remove(QRegularExpression(QStringLiteral("^>\\s*")));
-        // 去掉加粗、行内代码标记，保留文字
-        line.replace(QRegularExpression(QStringLiteral("\\*{1,2}([^*]+)\\*{1,2}")),
-                     QStringLiteral("\\1"));
-        line.replace(QRegularExpression(QStringLiteral("`([^`]*)`")), QStringLiteral("\\1"));
         // 链接 [文字](地址) 只留文字
         line.replace(QRegularExpression(QStringLiteral("\\[([^\\]]*)\\]\\([^)]*\\)")),
                      QStringLiteral("\\1"));
 
-        if (line.isEmpty())
+        if (line.startsWith(QLatin1Char('#'))) {
+            const QString title = line.mid(line.lastIndexOf(QLatin1Char('#')) + 1).trimmed();
+            if (!title.isEmpty()) {
+                lines << QStringLiteral(
+                             "<p style=\"margin-top:9px; margin-bottom:1px;\"><b>%1</b></p>")
+                             .arg(title.toHtmlEscaped());
+            }
             continue;
-        lines << line;
+        }
+
+        if (line.startsWith(QStringLiteral("- ")) || line.startsWith(QStringLiteral("* "))
+            || line.startsWith(QStringLiteral("+ "))) {
+            QString item = line.mid(2);
+            // 列表项里的加粗、行内代码标记去掉，保留文字
+            item.remove(QRegularExpression(QStringLiteral("\\*{1,2}")));
+            item.remove(QLatin1Char('`'));
+            lines << QStringLiteral(
+                         "<p style=\"margin:0 0 0 2px;\">· %1</p>").arg(item.trimmed().toHtmlEscaped());
+            continue;
+        }
+
+        if (line.startsWith(QStringLiteral(">"))) {
+            line = line.mid(1).trimmed();
+        }
+
+        line.remove(QRegularExpression(QStringLiteral("\\*{1,2}")));
+        line.remove(QLatin1Char('`'));
+        lines << QStringLiteral("<p style=\"margin:0;\">%1</p>").arg(line.toHtmlEscaped());
+
+        if (lines.size() >= 18)
+            break;
     }
 
-    QString result = lines.join(QLatin1Char('\n'));
-    if (result.size() > 600)
-        result = result.left(600) + QStringLiteral("…");
-    return result;
+    return lines.join(QLatin1Char('\n'));
 }
 
 QString updateEndpoint()
