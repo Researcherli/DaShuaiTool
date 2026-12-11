@@ -8,6 +8,7 @@ namespace dsto {
 
 class Backdrop;
 class Router;
+class SettingsPage;
 class Sidebar;
 class TitleBar;
 class WindowChrome;
@@ -35,16 +36,22 @@ private:
     void setupUi();
     void setupRoutes();
     void navigateTo(const QString &id);
+    void navigateToInternal(const QString &id, bool animated);
+    void showSettings();
     void updateTitleFor(const QString &id);
     void restoreWindowState();
 
     Backdrop *m_backdrop = nullptr;
-    Sidebar *m_sidebar = nullptr;
     TitleBar *m_titleBar = nullptr;
+    QStackedWidget *m_body = nullptr;
+    QWidget *m_mainView = nullptr;
+    Sidebar *m_sidebar = nullptr;
     QStackedWidget *m_pages = nullptr;
+    SettingsPage *m_settingsPage = nullptr;
     Router *m_router = nullptr;
     WindowChrome *m_chrome = nullptr;
     QString m_currentId;
+    QString m_lastPage;
 };
 
 } // namespace dsto

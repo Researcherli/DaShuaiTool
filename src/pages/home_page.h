@@ -37,7 +37,6 @@ private:
     QVBoxLayout *m_contentLayout = nullptr;
     QWidget *m_moduleSection = nullptr;
     QLabel *m_themeValue = nullptr;
-    QLabel *m_moduleCount = nullptr;
     QVector<QPair<QLabel *, Role>> m_labels;
 };
 

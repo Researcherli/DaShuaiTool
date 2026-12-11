@@ -37,24 +37,28 @@ QByteArray SettingsStore::bytes(const QString &key) const
 void SettingsStore::setString(const QString &key, const QString &value)
 {
     m_settings.setValue(key, value);
+    m_settings.sync();
     emit valueChanged(key);
 }
 
 void SettingsStore::setInt(const QString &key, int value)
 {
     m_settings.setValue(key, value);
+    m_settings.sync();
     emit valueChanged(key);
 }
 
 void SettingsStore::setBool(const QString &key, bool value)
 {
     m_settings.setValue(key, value);
+    m_settings.sync();
     emit valueChanged(key);
 }
 
 void SettingsStore::setBytes(const QString &key, const QByteArray &value)
 {
     m_settings.setValue(key, value);
+    m_settings.sync();
     emit valueChanged(key);
 }
 

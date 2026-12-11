@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(DaSTo VERSION 0.1.4 LANGUAGES CXX)
+project(DaSTo VERSION 0.1.5 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -69,8 +69,6 @@ set(DSTO_SOURCES
     src/pages/system_info_page.h
     src/pages/system_info_page.cpp
 
-    src/modules/sample_modules.h
-    src/modules/sample_modules.cpp
     src/modules/system_info_module.h
     src/modules/system_info_module.cpp
 )

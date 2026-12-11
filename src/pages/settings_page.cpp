@@ -3,10 +3,12 @@
 #include "app/icons.h"
 #include "app/theme.h"
 #include "core/update_service.h"
+#include "ui/sidebar.h"
 #include "ui/widgets/glass_card.h"
 #include "ui/widgets/pill_button.h"
 #include "ui/widgets/thin_progress_bar.h"
 
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -17,17 +19,29 @@
 #include <QPainterPath>
 #include <QProcess>
 #include <QScrollArea>
+#include <QSignalBlocker>
+#include <QStackedWidget>
 #include <QStringConverter>
 #include <QTextStream>
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <utility>
 
 namespace dsto {
 namespace {
 
 const QColor kWhite(255, 255, 255);
+
+QString formatSize(qint64 bytes)
+{
+    if (bytes <= 0)
+        return QString();
+    if (bytes < 1024 * 1024)
+        return QStringLiteral("%1 KB").arg(qMax<qint64>(1, bytes / 1024));
+    return QStringLiteral("%1 MB").arg(QString::number(double(bytes) / 1024.0 / 1024.0, 'f', 1));
+}
 
 /// 圆角图标底座
 class IconBadge : public QWidget
@@ -74,15 +88,6 @@ private:
     int m_size = 40;
 };
 
-QString formatSize(qint64 bytes)
-{
-    if (bytes <= 0)
-        return QString();
-    if (bytes < 1024 * 1024)
-        return QStringLiteral("%1 KB").arg(qMax<qint64>(1, bytes / 1024));
-    return QStringLiteral("%1 MB").arg(QString::number(double(bytes) / 1024.0 / 1024.0, 'f', 1));
-}
-
 } // namespace
 
 SettingsPage::SettingsPage(QWidget *parent)
@@ -91,9 +96,7 @@ SettingsPage::SettingsPage(QWidget *parent)
 {
     build();
 
-    connect(m_updater, &UpdateService::checkStarted, this, [this]() {
-        applyState(State::Checking);
-    });
+    connect(m_updater, &UpdateService::checkStarted, this, [this]() { applyState(State::Checking); });
     connect(m_updater, &UpdateService::checkFinished, this, &SettingsPage::handleCheckFinished);
 
     connect(m_updater, &UpdateService::downloadProgress, this, [this](qint64 received, qint64 total) {
@@ -102,7 +105,8 @@ SettingsPage::SettingsPage(QWidget *parent)
         const qreal ratio = qreal(received) / qreal(total);
         if (m_progress)
             m_progress->setValue(ratio);
-        m_updateState->setText(QStringLiteral("正在下载… %1%").arg(int(ratio * 100.0)));
+        if (m_updateState)
+            m_updateState->setText(QStringLiteral("正在下载… %1%").arg(int(ratio * 100.0)));
     });
 
     connect(m_updater, &UpdateService::downloadFinished, this,
@@ -113,9 +117,13 @@ SettingsPage::SettingsPage(QWidget *parent)
     });
 
     connect(&Theme::instance(), &Theme::changed, this, &SettingsPage::refreshTheme);
+    connect(&Theme::instance(), &Theme::fontChanged, this, [this]() {
+        refreshFontControls();
+        updateFontPreview();
+    });
+
     refreshTheme();
 
-    // 调试/自动化：启动即检查一次更新
     const QStringList arguments = QCoreApplication::arguments();
     if (arguments.contains(QStringLiteral("--check-update"))
         || arguments.contains(QStringLiteral("--auto-install"))) {
@@ -125,13 +133,66 @@ SettingsPage::SettingsPage(QWidget *parent)
 
 void SettingsPage::build()
 {
-    const Metrics &metrics = Theme::instance().metrics();
-
-    auto *root = new QVBoxLayout(this);
+    auto *root = new QHBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
 
-    auto *scroll = new QScrollArea(this);
+    // ------------------------------------------------------------ 二级导航
+    auto *nav = new QWidget(this);
+    nav->setFixedWidth(196);
+    auto *navLayout = new QVBoxLayout(nav);
+    navLayout->setContentsMargins(16, 10, 12, 16);
+    navLayout->setSpacing(4);
+
+    const struct {
+        Section section;
+        QString icon;
+        QString title;
+    } entries[] = {
+        {Section::Appearance, QStringLiteral("palette"), QStringLiteral("外观")},
+        {Section::Update, QStringLiteral("refresh"), QStringLiteral("更新")},
+        {Section::About, QStringLiteral("globe"), QStringLiteral("关于")},
+    };
+
+    for (const auto &entry : entries) {
+        auto *item = new SidebarItem(QStringLiteral("settings-%1").arg(int(entry.section)),
+                                     entry.icon, entry.title, nav);
+        const Section section = entry.section;
+        connect(item, &QAbstractButton::clicked, this, [this, section]() { selectSection(section); });
+        navLayout->addWidget(item);
+        m_navItems.append(item);
+    }
+
+    navLayout->addStretch(1);
+
+    auto *version = new QLabel(QStringLiteral("v%1").arg(UpdateService::currentVersion()), nav);
+    version->setFont(uiFont(11));
+    version->setContentsMargins(12, 0, 0, 0);
+    version->setObjectName(QStringLiteral("navVersion"));
+    navLayout->addWidget(version);
+
+    root->addWidget(nav);
+
+    // ------------------------------------------------------------ 内容区
+    m_content = new QStackedWidget(this);
+    m_content->addWidget(buildAppearance());
+    m_content->addWidget(buildUpdate());
+    m_content->addWidget(buildAbout());
+    root->addWidget(m_content, 1);
+
+    selectSection(Section::Appearance);
+}
+
+QWidget *SettingsPage::buildAppearance()
+{
+    const Metrics &metrics = Theme::instance().metrics();
+
+    auto *page = new QWidget(this);
+    auto *root = new QVBoxLayout(page);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+
+    auto *scroll = new QScrollArea(page);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -140,110 +201,44 @@ void SettingsPage::build()
     root->addWidget(scroll);
 
     auto *content = new QWidget(scroll);
-    auto *layout = new QVBoxLayout(content);
-    layout->setContentsMargins(metrics.pagePadding, 6, metrics.pagePadding + 4, 26);
+    auto *outer = new QVBoxLayout(content);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+
+    auto *inner = new QWidget(content);
+    inner->setMaximumWidth(880);
+    auto *layout = new QVBoxLayout(inner);
+    layout->setContentsMargins(metrics.pagePadding - 8, 10, metrics.pagePadding, 26);
     layout->setSpacing(14);
+    outer->addWidget(inner);
+    outer->addStretch(1);
     scroll->setWidget(content);
 
-    // ---------------------------------------------------------------- 更新
-    auto *updateCard = new GlassCard(content);
-    updateCard->setRadius(20);
-    updateCard->setContentMargins(QMargins(24, 20, 24, 20));
-    updateCard->setSpacing(13);
-
-    auto *header = new QHBoxLayout;
-    header->setContentsMargins(0, 0, 0, 0);
-    header->setSpacing(13);
-    header->addWidget(new IconBadge(QStringLiteral("refresh"),
-                                    Theme::instance().palette().accent, 40, updateCard),
-                      0, Qt::AlignVCenter);
-
-    auto *headerText = new QVBoxLayout;
-    headerText->setContentsMargins(0, 0, 0, 0);
-    headerText->setSpacing(2);
-
-    auto *title = new QLabel(QStringLiteral("在线更新"), updateCard);
-    title->setFont(uiFont(15, QFont::Bold));
-    headerText->addWidget(title);
-
-    m_versionValue = new QLabel(
-        QStringLiteral("当前版本 %1").arg(UpdateService::currentVersion()), updateCard);
-    m_versionValue->setFont(uiFont(12));
-    headerText->addWidget(m_versionValue);
-
-    header->addLayout(headerText, 1);
-    updateCard->body()->addLayout(header);
-
-    m_updateState = new QLabel(updateCard);
-    m_updateState->setFont(uiFont(12));
-    m_updateState->setWordWrap(true);
-    updateCard->body()->addWidget(m_updateState);
-
-    m_updateNotes = new QLabel(updateCard);
-    m_updateNotes->setFont(uiFont(11));
-    m_updateNotes->setWordWrap(true);
-    m_updateNotes->setVisible(false);
-    updateCard->body()->addWidget(m_updateNotes);
-
-    m_progress = new ThinProgressBar(updateCard);
-    m_progress->setVisible(false);
-    updateCard->body()->addWidget(m_progress);
-
-    auto *actions = new QHBoxLayout;
-    actions->setContentsMargins(0, 0, 0, 0);
-    actions->setSpacing(10);
-
-    m_checkButton = new PillButton(QStringLiteral("检查更新"), QStringLiteral("refresh"), updateCard);
-    m_checkButton->setVariant(PillButton::Variant::Primary);
-    m_checkButton->setTextPixelSize(12);
-    connect(m_checkButton, &QAbstractButton::clicked, this, [this]() {
-        m_updater->checkForUpdates();
-    });
-    actions->addWidget(m_checkButton);
-
-    m_installButton = new PillButton(QStringLiteral("下载并安装"), QStringLiteral("download"), updateCard);
-    m_installButton->setVariant(PillButton::Variant::Soft);
-    m_installButton->setTextPixelSize(12);
-    m_installButton->setVisible(false);
-    connect(m_installButton, &QAbstractButton::clicked, this, [this]() {
-        if (m_state == State::Available) {
-            applyState(State::Downloading);
-            m_updater->download(m_info);
-        }
-    });
-    actions->addWidget(m_installButton);
-    actions->addStretch(1);
-
-    updateCard->body()->addLayout(actions);
-    layout->addWidget(updateCard);
-
-    // ---------------------------------------------------------------- 外观
-    auto *appearanceCard = new GlassCard(content);
-    appearanceCard->setRadius(20);
-    appearanceCard->setContentMargins(QMargins(24, 18, 24, 20));
-    appearanceCard->setSpacing(12);
-
-    auto *appearanceTitle = new QLabel(QStringLiteral("外观"), appearanceCard);
-    appearanceTitle->setFont(uiFont(15, QFont::Bold));
-    appearanceCard->body()->addWidget(appearanceTitle);
+    // 主题
+    auto *themeCard = new GlassCard(content);
+    themeCard->setRadius(20);
+    themeCard->setContentMargins(QMargins(22, 18, 22, 20));
+    themeCard->setSpacing(12);
+    themeCard->body()->addWidget(makeLabel(QStringLiteral("主题"), 15, QFont::Bold, Role::Text, themeCard));
+    themeCard->body()->addWidget(
+        makeLabel(QStringLiteral("选择界面配色，立即生效"), 12, QFont::Normal, Role::Faint, themeCard));
 
     auto *themeRow = new QHBoxLayout;
     themeRow->setContentsMargins(0, 0, 0, 0);
     themeRow->setSpacing(10);
 
-    struct ThemeEntry {
+    const struct {
         Theme::Mode mode;
         QString label;
         QString icon;
-    };
-    const ThemeEntry entries[] = {
+    } themeEntries[] = {
         {Theme::Mode::Light, QStringLiteral("浅色"), QStringLiteral("sun")},
         {Theme::Mode::Dark, QStringLiteral("深色"), QStringLiteral("moon")},
         {Theme::Mode::System, QStringLiteral("跟随系统"), QStringLiteral("monitor")},
     };
 
-    for (const ThemeEntry &entry : entries) {
-        auto *button = new PillButton(entry.label, entry.icon, appearanceCard);
+    for (const auto &entry : themeEntries) {
+        auto *button = new PillButton(entry.label, entry.icon, themeCard);
         button->setPill(false);
         button->setTextPixelSize(12);
         const Theme::Mode mode = entry.mode;
@@ -255,126 +250,406 @@ void SettingsPage::build()
         themeRow->addWidget(button);
     }
     themeRow->addStretch(1);
-    appearanceCard->body()->addLayout(themeRow);
-    layout->addWidget(appearanceCard);
+    themeCard->body()->addLayout(themeRow);
+    layout->addWidget(themeCard);
 
-    // ---------------------------------------------------------------- 关于
-    auto *aboutCard = new GlassCard(content);
-    aboutCard->setRadius(20);
-    aboutCard->setContentMargins(QMargins(24, 20, 24, 22));
-    aboutCard->setSpacing(12);
+    // 字体与字号
+    auto *fontCard = new GlassCard(content);
+    fontCard->setRadius(20);
+    fontCard->setContentMargins(QMargins(22, 18, 22, 20));
+    fontCard->setSpacing(12);
+    fontCard->body()->addWidget(makeLabel(QStringLiteral("字体"), 15, QFont::Bold, Role::Text, fontCard));
 
-    auto *aboutHeader = new QHBoxLayout;
-    aboutHeader->setContentsMargins(0, 0, 0, 0);
-    aboutHeader->setSpacing(13);
-    aboutHeader->addWidget(new IconBadge(QStringLiteral("logo"),
-                                         Theme::instance().palette().accent, 44, aboutCard),
-                           0, Qt::AlignVCenter);
+    auto *fontRow = new QHBoxLayout;
+    fontRow->setContentsMargins(0, 0, 0, 0);
+    fontRow->setSpacing(12);
+    fontRow->addWidget(makeLabel(QStringLiteral("字体系列"), 12, QFont::Normal, Role::Muted, fontCard));
 
-    auto *aboutText = new QVBoxLayout;
-    aboutText->setContentsMargins(0, 0, 0, 0);
-    aboutText->setSpacing(2);
-    auto *aboutName = new QLabel(QStringLiteral("DaSTo"), aboutCard);
-    aboutName->setFont(uiFont(16, QFont::Bold));
-    aboutText->addWidget(aboutName);
-    auto *aboutTagline = new QLabel(QStringLiteral("一体化辅助工具箱"), aboutCard);
-    aboutTagline->setFont(uiFont(12));
-    aboutText->addWidget(aboutTagline);
-    aboutHeader->addLayout(aboutText, 1);
-    aboutCard->body()->addLayout(aboutHeader);
+    m_fontCombo = new QComboBox(fontCard);
+    m_fontCombo->setCursor(Qt::PointingHandCursor);
+    m_fontCombo->setFixedWidth(240);
+    m_fontCombo->addItem(QStringLiteral("默认（英文等宽 + 中文雅黑）"), QString());
+    for (const QString &family : Theme::availableFamilies())
+        m_fontCombo->addItem(family, family);
+    connect(m_fontCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
+        const QString family = m_fontCombo->itemData(index).toString();
+        Theme::instance().setFontFamily(family);
+    });
+    fontRow->addWidget(m_fontCombo);
+    fontRow->addStretch(1);
+    fontCard->body()->addLayout(fontRow);
 
-    auto addInfoRow = [aboutCard](const QString &key, QWidget *value) {
-        auto *row = new QWidget(aboutCard);
+    auto *sizeRow = new QHBoxLayout;
+    sizeRow->setContentsMargins(0, 0, 0, 0);
+    sizeRow->setSpacing(12);
+    sizeRow->addWidget(makeLabel(QStringLiteral("字号"), 12, QFont::Normal, Role::Muted, fontCard));
+
+    const struct {
+        QString label;
+        qreal scale;
+    } sizeEntries[] = {
+        {QStringLiteral("小"), 0.92},
+        {QStringLiteral("标准"), 1.00},
+        {QStringLiteral("大"), 1.08},
+        {QStringLiteral("特大"), 1.16},
+    };
+
+    auto *sizeButtons = new QHBoxLayout;
+    sizeButtons->setContentsMargins(0, 0, 0, 0);
+    sizeButtons->setSpacing(8);
+    for (const auto &entry : sizeEntries) {
+        auto *button = new PillButton(entry.label, QString(), fontCard);
+        button->setPill(false);
+        button->setTextPixelSize(12);
+        button->setMinimumWidth(64);
+        const qreal scale = entry.scale;
+        connect(button, &QAbstractButton::clicked, this, [this, scale]() {
+            Theme::instance().setFontScale(scale);
+            refreshSizeButtons();
+        });
+        m_sizeButtons.append(button);
+        sizeButtons->addWidget(button);
+    }
+    sizeButtons->addStretch(1);
+    sizeRow->addLayout(sizeButtons);
+    fontCard->body()->addLayout(sizeRow);
+    layout->addWidget(fontCard);
+
+    // 预览
+    auto *previewCard = new GlassCard(content);
+    previewCard->setRadius(20);
+    previewCard->setContentMargins(QMargins(22, 18, 22, 20));
+    previewCard->setSpacing(8);
+    previewCard->body()->addWidget(
+        makeLabel(QStringLiteral("预览"), 15, QFont::Bold, Role::Text, previewCard));
+
+    m_previewTitle = makeLabel(QStringLiteral("DaSTo 一体化辅助工具箱"), 18, QFont::Bold, Role::Text,
+                               previewCard);
+    previewCard->body()->addWidget(m_previewTitle);
+
+    m_previewBody = makeLabel(
+        QStringLiteral("0123456789 ABCdef 主题令牌 · 模块化设计 · 实时预览"), 12, QFont::Normal,
+        Role::Muted, previewCard);
+    previewCard->body()->addWidget(m_previewBody);
+
+    layout->addWidget(previewCard);
+    layout->addStretch(1);
+
+    return page;
+}
+
+QWidget *SettingsPage::buildUpdate()
+{
+    const Metrics &metrics = Theme::instance().metrics();
+
+    auto *page = new QWidget(this);
+    auto *root = new QVBoxLayout(page);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+
+    auto *scroll = new QScrollArea(page);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setFocusPolicy(Qt::NoFocus);
+    scroll->viewport()->setAutoFillBackground(false);
+    root->addWidget(scroll);
+
+    auto *content = new QWidget(scroll);
+    auto *outer = new QVBoxLayout(content);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+
+    auto *inner = new QWidget(content);
+    inner->setMaximumWidth(880);
+    auto *layout = new QVBoxLayout(inner);
+    layout->setContentsMargins(metrics.pagePadding - 8, 10, metrics.pagePadding, 26);
+    layout->setSpacing(14);
+    outer->addWidget(inner);
+    outer->addStretch(1);
+    scroll->setWidget(content);
+
+    auto *card = new GlassCard(content);
+    card->setRadius(20);
+    card->setContentMargins(QMargins(22, 20, 22, 20));
+    card->setSpacing(13);
+
+    auto *header = new QHBoxLayout;
+    header->setContentsMargins(0, 0, 0, 0);
+    header->setSpacing(13);
+    header->addWidget(new IconBadge(QStringLiteral("refresh"), Theme::instance().palette().accent,
+                                    40, card),
+                      0, Qt::AlignVCenter);
+
+    auto *headerText = new QVBoxLayout;
+    headerText->setContentsMargins(0, 0, 0, 0);
+    headerText->setSpacing(2);
+    headerText->addWidget(makeLabel(QStringLiteral("在线更新"), 15, QFont::Bold, Role::Text, card));
+    headerText->addWidget(makeLabel(QStringLiteral("当前版本 %1").arg(UpdateService::currentVersion()),
+                                    12, QFont::Normal, Role::Faint, card));
+    header->addLayout(headerText, 1);
+    card->body()->addLayout(header);
+
+    m_updateState = makeLabel(QString(), 12, QFont::Normal, Role::Muted, card);
+    m_updateState->setWordWrap(true);
+    card->body()->addWidget(m_updateState);
+
+    m_updateNotes = makeLabel(QString(), 11, QFont::Normal, Role::Faint, card);
+    m_updateNotes->setWordWrap(true);
+    m_updateNotes->setVisible(false);
+    card->body()->addWidget(m_updateNotes);
+
+    m_progress = new ThinProgressBar(card);
+    m_progress->setVisible(false);
+    card->body()->addWidget(m_progress);
+
+    auto *actions = new QHBoxLayout;
+    actions->setContentsMargins(0, 0, 0, 0);
+    actions->setSpacing(10);
+
+    m_checkButton = new PillButton(QStringLiteral("检查更新"), QStringLiteral("refresh"), card);
+    m_checkButton->setVariant(PillButton::Variant::Primary);
+    m_checkButton->setTextPixelSize(12);
+    connect(m_checkButton, &QAbstractButton::clicked, this, [this]() { m_updater->checkForUpdates(); });
+    actions->addWidget(m_checkButton);
+
+    m_installButton = new PillButton(QStringLiteral("下载并安装"), QStringLiteral("download"), card);
+    m_installButton->setVariant(PillButton::Variant::Soft);
+    m_installButton->setTextPixelSize(12);
+    m_installButton->setVisible(false);
+    connect(m_installButton, &QAbstractButton::clicked, this, [this]() {
+        if (m_state == State::Available) {
+            applyState(State::Downloading);
+            m_updater->download(m_info);
+        }
+    });
+    actions->addWidget(m_installButton);
+    actions->addStretch(1);
+    card->body()->addLayout(actions);
+
+    layout->addWidget(card);
+    layout->addStretch(1);
+
+    applyState(State::Idle);
+    return page;
+}
+
+QWidget *SettingsPage::buildAbout()
+{
+    const Metrics &metrics = Theme::instance().metrics();
+
+    auto *page = new QWidget(this);
+    auto *root = new QVBoxLayout(page);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+
+    auto *scroll = new QScrollArea(page);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setFocusPolicy(Qt::NoFocus);
+    scroll->viewport()->setAutoFillBackground(false);
+    root->addWidget(scroll);
+
+    auto *content = new QWidget(scroll);
+    auto *outer = new QVBoxLayout(content);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+
+    auto *inner = new QWidget(content);
+    inner->setMaximumWidth(880);
+    auto *layout = new QVBoxLayout(inner);
+    layout->setContentsMargins(metrics.pagePadding - 8, 10, metrics.pagePadding, 26);
+    layout->setSpacing(14);
+    outer->addWidget(inner);
+    outer->addStretch(1);
+    scroll->setWidget(content);
+
+    auto *card = new GlassCard(content);
+    card->setRadius(20);
+    card->setContentMargins(QMargins(22, 20, 22, 22));
+    card->setSpacing(12);
+
+    auto *header = new QHBoxLayout;
+    header->setContentsMargins(0, 0, 0, 0);
+    header->setSpacing(13);
+    header->addWidget(new IconBadge(QStringLiteral("logo"), Theme::instance().palette().accent, 44,
+                                    card),
+                      0, Qt::AlignVCenter);
+
+    auto *headerText = new QVBoxLayout;
+    headerText->setContentsMargins(0, 0, 0, 0);
+    headerText->setSpacing(2);
+    headerText->addWidget(makeLabel(QStringLiteral("DaSTo"), 16, QFont::Bold, Role::Text, card));
+    headerText->addWidget(makeLabel(QStringLiteral("一体化辅助工具箱"), 12, QFont::Normal, Role::Faint,
+                                    card));
+    header->addLayout(headerText, 1);
+    card->body()->addLayout(header);
+
+    auto addRow = [this, card](const QString &key, QWidget *value) {
+        auto *row = new QWidget(card);
         auto *line = new QHBoxLayout(row);
         line->setContentsMargins(0, 0, 0, 0);
         line->setSpacing(8);
-        auto *keyLabel = new QLabel(key, row);
-        keyLabel->setFont(uiFont(12));
-        keyLabel->setObjectName(QStringLiteral("infoKey"));
-        line->addWidget(keyLabel);
+        line->addWidget(makeLabel(key, 12, QFont::Normal, Role::Faint, row));
         line->addStretch(1);
         line->addWidget(value);
         return row;
     };
 
-    auto makeValue = [aboutCard](const QString &text) {
-        auto *label = new QLabel(text, aboutCard);
-        label->setFont(uiFont(12, QFont::Medium));
-        label->setObjectName(QStringLiteral("infoValue"));
-        return label;
-    };
+    card->body()->addWidget(addRow(QStringLiteral("版本"), makeLabel(
+                                                           UpdateService::currentVersion(), 12,
+                                                           QFont::Medium, Role::Muted, card)));
+    card->body()->addWidget(addRow(
+        QStringLiteral("界面"),
+        makeLabel(QStringLiteral("Qt %1").arg(QString::fromLatin1(qVersion())), 12, QFont::Medium,
+                  Role::Muted, card)));
 
-    aboutCard->body()->addWidget(
-        addInfoRow(QStringLiteral("版本"), makeValue(UpdateService::currentVersion())));
-    aboutCard->body()->addWidget(
-        addInfoRow(QStringLiteral("界面"), makeValue(QStringLiteral("Qt %1").arg(QString::fromLatin1(qVersion())))));
+    auto *repo = makeLabel(QString(), 12, QFont::Medium, Role::Accent, card);
+    repo->setTextFormat(Qt::RichText);
+    repo->setText(QStringLiteral("<a href=\"%1\" style=\"text-decoration:none;\">%2</a>")
+                      .arg(UpdateService::repositoryUrl(), UpdateService::repositorySlug()));
+    repo->setOpenExternalLinks(true);
+    repo->setObjectName(QStringLiteral("repoLink"));
+    card->body()->addWidget(addRow(QStringLiteral("仓库"), repo));
 
-    auto *repoLabel = makeValue(QString());
-    repoLabel->setTextFormat(Qt::RichText);
-    repoLabel->setText(QStringLiteral("<a href=\"%1\" style=\"text-decoration:none;\">%2</a>")
-                           .arg(UpdateService::repositoryUrl(), UpdateService::repositorySlug()));
-    repoLabel->setOpenExternalLinks(true);
-    repoLabel->setObjectName(QStringLiteral("infoLink"));
-    aboutCard->body()->addWidget(addInfoRow(QStringLiteral("仓库"), repoLabel));
-
-    layout->addWidget(aboutCard);
+    layout->addWidget(card);
     layout->addStretch(1);
+    return page;
+}
 
-    applyState(State::Idle);
-    refreshTheme();
+void SettingsPage::selectSection(Section section)
+{
+    m_section = section;
+    if (m_content)
+        m_content->setCurrentIndex(int(section));
+
+    for (int i = 0; i < m_navItems.size(); ++i)
+        m_navItems[i]->setActive(i == int(section));
+}
+
+QLabel *SettingsPage::makeLabel(const QString &text, int pixelSize, QFont::Weight weight, Role role,
+                                QWidget *parent)
+{
+    auto *label = new QLabel(text, parent ? parent : this);
+    label->setFont(uiFont(pixelSize, weight));
+    m_labels.append({label, role});
+    return label;
 }
 
 void SettingsPage::refreshTheme()
 {
     const Palette &palette = Theme::instance().palette();
-    const bool dark = palette.window.lightness() < 128;
 
-    const auto applyColor = [](QLabel *label, const QColor &color) {
-        QPalette paletteOfLabel = label->palette();
-        paletteOfLabel.setColor(QPalette::WindowText, color);
-        label->setPalette(paletteOfLabel);
-    };
+    for (const auto &entry : std::as_const(m_labels)) {
+        QColor color;
+        switch (entry.second) {
+        case Role::Text:
+            color = palette.text;
+            break;
+        case Role::Muted:
+            color = palette.textMuted;
+            break;
+        case Role::Faint:
+            color = palette.textFaint;
+            break;
+        case Role::Accent:
+            color = palette.accent;
+            break;
+        }
 
-    QList<QLabel *> all = findChildren<QLabel *>();
-    for (QLabel *label : all) {
-        const QString role = label->objectName();
-        if (role == QLatin1String("infoKey"))
-            applyColor(label, palette.textFaint);
-        else if (role == QLatin1String("infoValue"))
-            applyColor(label, palette.textMuted);
-        else if (role == QLatin1String("infoLink"))
-            label->setStyleSheet(QStringLiteral("a { color: %1; text-decoration: none; }")
-                                     .arg(palette.accent.name(QColor::HexRgb)));
+        QPalette labelPalette = entry.first->palette();
+        labelPalette.setColor(QPalette::WindowText, color);
+        entry.first->setPalette(labelPalette);
+
+        if (entry.first->objectName() == QLatin1String("repoLink")) {
+            entry.first->setStyleSheet(
+                QStringLiteral("a { color: %1; text-decoration: none; }")
+                    .arg(palette.accent.name(QColor::HexRgb)));
+        }
     }
+
+    // 二级导航版本号
+    if (auto *navVersion = findChild<QLabel *>(QStringLiteral("navVersion"))) {
+        QPalette p = navVersion->palette();
+        p.setColor(QPalette::WindowText, palette.textFaint);
+        navVersion->setPalette(p);
+    }
+
+    // 字体下拉框
+    if (m_fontCombo) {
+        m_fontCombo->setStyleSheet(
+            QStringLiteral(
+                "QComboBox { background-color: %1; border: 1px solid %2; border-radius: 10px;"
+                " padding: 6px 12px; color: %3; }"
+                "QComboBox:hover { border-color: %4; }"
+                "QComboBox::drop-down { border: none; width: 24px; }"
+                "QComboBox QAbstractItemView { background-color: %5; border: 1px solid %2;"
+                " outline: none; padding: 4px; }"
+                "QComboBox QAbstractItemView::item { padding: 6px 10px; border-radius: 6px;"
+                " color: %3; }"
+                "QComboBox QAbstractItemView::item:selected { background-color: %6; }")
+                .arg(palette.surface.name(QColor::HexArgb), palette.border.name(QColor::HexArgb),
+                     palette.text.name(QColor::HexRgb), palette.borderStrong.name(QColor::HexArgb),
+                     palette.surfaceRaised.name(QColor::HexArgb),
+                     palette.accentSoft.name(QColor::HexArgb)));
+    }
+
+    refreshThemeButtons();
+    refreshSizeButtons();
 
     if (m_updateState) {
         const QColor color = m_state == State::Failed ? palette.danger
                              : m_state == State::Available ? palette.success
                                                            : palette.textMuted;
-        applyColor(m_updateState, color);
+        QPalette p = m_updateState->palette();
+        p.setColor(QPalette::WindowText, color);
+        m_updateState->setPalette(p);
     }
-
-    if (m_updateNotes) {
-        QPalette notesPalette = m_updateNotes->palette();
-        notesPalette.setColor(QPalette::WindowText, palette.textFaint);
-        m_updateNotes->setPalette(notesPalette);
-    }
-
-    refreshThemeButtons();
-    Q_UNUSED(dark)
 }
 
 void SettingsPage::refreshThemeButtons()
 {
     const Theme::Mode mode = Theme::instance().mode();
     for (PillButton *button : std::as_const(m_themeButtons)) {
-        // 按钮顺序：浅色 / 深色 / 跟随系统
         const QString label = button->text();
         const bool active = (label == QStringLiteral("浅色") && mode == Theme::Mode::Light)
                             || (label == QStringLiteral("深色") && mode == Theme::Mode::Dark)
                             || (label == QStringLiteral("跟随系统") && mode == Theme::Mode::System);
         button->setVariant(active ? PillButton::Variant::Primary : PillButton::Variant::Ghost);
     }
+}
+
+void SettingsPage::refreshSizeButtons()
+{
+    const qreal scale = Theme::instance().fontScale();
+    static const qreal scales[] = {0.92, 1.00, 1.08, 1.16};
+    for (int i = 0; i < m_sizeButtons.size(); ++i) {
+        const bool active = i < 4 && qAbs(scale - scales[i]) < 0.01;
+        m_sizeButtons[i]->setVariant(active ? PillButton::Variant::Primary
+                                            : PillButton::Variant::Ghost);
+    }
+}
+
+void SettingsPage::refreshFontControls()
+{
+    if (!m_fontCombo)
+        return;
+    const QString current = Theme::instance().fontFamily();
+    const int index = m_fontCombo->findData(current);
+    if (index >= 0 && index != m_fontCombo->currentIndex()) {
+        QSignalBlocker blocker(m_fontCombo);
+        m_fontCombo->setCurrentIndex(index);
+    }
+    refreshSizeButtons();
+}
+
+void SettingsPage::updateFontPreview()
+{
+    if (m_previewTitle)
+        m_previewTitle->setFont(uiFont(18, QFont::Bold));
+    if (m_previewBody)
+        m_previewBody->setFont(uiFont(12));
 }
 
 void SettingsPage::applyState(State state, const QString &message)
@@ -390,43 +665,51 @@ void SettingsPage::applyState(State state, const QString &message)
             m_progress->setValue(0.0);
     }
 
-    m_installButton->setVisible(showInstall);
-    m_installButton->setEnabled(state == State::Available || state == State::Ready);
-    m_installButton->setText(state == State::Downloading ? QStringLiteral("下载中…")
-                                                         : QStringLiteral("下载并安装"));
+    if (m_installButton) {
+        m_installButton->setVisible(showInstall);
+        m_installButton->setEnabled(state == State::Available || state == State::Ready);
+        m_installButton->setText(state == State::Downloading ? QStringLiteral("下载中…")
+                                                             : QStringLiteral("下载并安装"));
+    }
 
-    m_checkButton->setEnabled(state != State::Checking && state != State::Downloading);
-    m_checkButton->setText(state == State::Checking ? QStringLiteral("正在检查…")
-                                                    : (showInstall ? QStringLiteral("重新检查")
-                                                                   : QStringLiteral("检查更新")));
+    if (m_checkButton) {
+        m_checkButton->setEnabled(state != State::Checking && state != State::Downloading);
+        m_checkButton->setText(state == State::Checking
+                                   ? QStringLiteral("正在检查…")
+                                   : (showInstall ? QStringLiteral("重新检查")
+                                                  : QStringLiteral("检查更新")));
+    }
 
-    m_updateNotes->setVisible(false);
+    if (m_updateNotes)
+        m_updateNotes->setVisible(false);
 
-    switch (state) {
-    case State::Idle:
-        m_updateState->setText(QStringLiteral("点击「检查更新」获取最新版本"));
-        break;
-    case State::Checking:
-        m_updateState->setText(QStringLiteral("正在检查更新…"));
-        break;
-    case State::UpToDate:
-        m_updateState->setText(
-            message.isEmpty()
-                ? QStringLiteral("已是最新版本（%1）").arg(UpdateService::currentVersion())
-                : message);
-        break;
-    case State::Available:
-        m_updateState->setText(message);
-        break;
-    case State::Downloading:
-        m_updateState->setText(QStringLiteral("正在下载… 0%"));
-        break;
-    case State::Ready:
-        m_updateState->setText(QStringLiteral("下载完成，正在安装并重启…"));
-        break;
-    case State::Failed:
-        m_updateState->setText(message.isEmpty() ? QStringLiteral("检查失败") : message);
-        break;
+    if (m_updateState) {
+        switch (state) {
+        case State::Idle:
+            m_updateState->setText(QStringLiteral("点击「检查更新」获取最新版本"));
+            break;
+        case State::Checking:
+            m_updateState->setText(QStringLiteral("正在检查更新…"));
+            break;
+        case State::UpToDate:
+            m_updateState->setText(
+                message.isEmpty()
+                    ? QStringLiteral("已是最新版本（%1）").arg(UpdateService::currentVersion())
+                    : message);
+            break;
+        case State::Available:
+            m_updateState->setText(message);
+            break;
+        case State::Downloading:
+            m_updateState->setText(QStringLiteral("正在下载… 0%"));
+            break;
+        case State::Ready:
+            m_updateState->setText(QStringLiteral("下载完成，正在安装并重启…"));
+            break;
+        case State::Failed:
+            m_updateState->setText(message.isEmpty() ? QStringLiteral("检查失败") : message);
+            break;
+        }
     }
 
     refreshTheme();
@@ -461,7 +744,6 @@ void SettingsPage::handleCheckFinished(const UpdateInfo &info)
         m_updateNotes->setVisible(true);
     }
 
-    // 自动化测试：自动走完下载 -> 安装
     if (QCoreApplication::arguments().contains(QStringLiteral("--auto-install"))) {
         QTimer::singleShot(400, this, [this]() {
             applyState(State::Downloading);
@@ -496,7 +778,6 @@ void SettingsPage::installUpdate(const QString &filePath)
         stream.setEncoding(QStringConverter::Utf8);
         stream << "@echo off\r\n";
         stream << "timeout /t 2 /nobreak >nul\r\n";
-        // 安装器需要管理员权限，用 runas 启动（会弹一次 UAC）
         stream << "powershell -NoProfile -WindowStyle Hidden -Command \"Start-Process -FilePath '"
                << QDir::toNativeSeparators(source)
                << "' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Verb RunAs -Wait\"\r\n";
@@ -508,8 +789,6 @@ void SettingsPage::installUpdate(const QString &filePath)
 
         QProcess::startDetached(QStringLiteral("cmd.exe"),
                                 {QStringLiteral("/c"), QDir::toNativeSeparators(scriptPath)});
-
-        // 不主动退出：安装器的 CloseApplications 会在开始时关闭本程序
         return;
     }
 
@@ -569,7 +848,6 @@ void SettingsPage::installUpdate(const QString &filePath)
     QProcess::startDetached(QStringLiteral("cmd.exe"),
                             {QStringLiteral("/c"), QDir::toNativeSeparators(scriptPath)});
 
-    // 关闭窗口，让脚本在进程退出后替换文件
     if (QWidget *top = window())
         top->close();
 }

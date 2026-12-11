@@ -28,6 +28,7 @@ const QHash<QString, QString> &table()
         {QStringLiteral("cpu"), QStringLiteral("<rect x=\"7.2\" y=\"7.2\" width=\"9.6\" height=\"9.6\" rx=\"2.2\"/><path d=\"M10 2.6v4.6M14 2.6v4.6M10 16.8v4.6M14 16.8v4.6M2.6 10h4.6M2.6 14h4.6M16.8 10h4.6M16.8 14h4.6\"/>")},
         {QStringLiteral("sparkles"), QStringLiteral("<path d=\"M12 3.4l2 5.1 5.1 2-5.1 2-2 5.1-2-5.1-5.1-2 5.1-2z\"/><path d=\"M18.6 15.2l.85 2.15 2.15.85-2.15.85-.85 2.15-.85-2.15-2.15-.85 2.15-.85z\"/>")},
         {QStringLiteral("chevron-right"), QStringLiteral("<path d=\"m9.6 5.8 6.2 6.2-6.2 6.2\"/>")},
+        {QStringLiteral("chevron-left"), QStringLiteral("<path d=\"m14.4 5.8-6.2 6.2 6.2 6.2\"/>")},
         {QStringLiteral("arrow-up-right"), QStringLiteral("<path d=\"M7 17 17 7\"/><path d=\"M8.6 7H17v8.4\"/>")},
         {QStringLiteral("bell"), QStringLiteral("<path d=\"M6.2 16.6c1.35-1.35 1.55-2.6 1.55-4.6a4.25 4.25 0 0 1 8.5 0c0 2 .2 3.25 1.55 4.6z\"/><path d=\"M10.1 19.4a2.2 2.2 0 0 0 3.8 0\"/>")},
         {QStringLiteral("layers"), QStringLiteral("<path d=\"m12 3.4 8.6 4.6-8.6 4.6L3.4 8z\"/><path d=\"m3.4 12.4 8.6 4.6 8.6-4.6\"/><path d=\"m3.4 16.4 8.6 4.6 8.6-4.6\"/>")},

@@ -85,14 +85,14 @@ void ArcProgress::paintEvent(QPaintEvent *)
     painter.drawText(valueRect, Qt::AlignCenter, QStringLiteral("%1%").arg(int(m_value * 100.0)));
 
     // 环内标签
-    painter.setFont(uiFont(10, QFont::Bold));
+    painter.setFont(uiFont(11, QFont::Bold));
     painter.setPen(palette.textMuted);
     const QRectF labelRect = arcRect.adjusted(0, 26, 0, 10);
     painter.drawText(labelRect, Qt::AlignCenter, m_label);
 
     // 底部补充信息
     if (!m_detail.isEmpty()) {
-        painter.setFont(uiFont(11));
+        painter.setFont(uiFont(12));
         painter.setPen(palette.textMuted);
         const QRectF detailRect(0, height() - detailHeight, width(), detailHeight);
         painter.drawText(detailRect, Qt::AlignCenter, m_detail);

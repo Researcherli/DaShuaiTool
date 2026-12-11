@@ -3,8 +3,10 @@
 #include "core/settings_store.h"
 
 #include <QApplication>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QStyleHints>
+#include <QWidget>
 
 namespace dsto {
 
@@ -29,6 +31,7 @@ const QColor kInk = QColor(0x0F, 0x17, 0x2A);
 Theme::Theme()
 {
     m_metrics = Metrics{};
+    loadFontSettings();
 
     // 恢复上次选择的外观
     const QString saved = SettingsStore::instance().string(QStringLiteral("appearance/mode"),
@@ -121,8 +124,8 @@ void Theme::rebuildPalette(bool dark)
         p.border = withAlpha(kWhite, 0.075);
         p.borderStrong = withAlpha(kWhite, 0.14);
         p.text = QColor(0xEE, 0xF0, 0xF6);
-        p.textMuted = QColor(0x9E, 0xA8, 0xBB);
-        p.textFaint = QColor(0x7C, 0x87, 0x98);
+        p.textMuted = QColor(0xB2, 0xBC, 0xCD);
+        p.textFaint = QColor(0x93, 0x9E, 0xB0);
         p.accent = QColor(0x38, 0xBD, 0xF8);
         p.accentHover = QColor(0x5F, 0xCE, 0xFB);
         p.accentPressed = QColor(0x0E, 0xA5, 0xE9);
@@ -144,8 +147,8 @@ void Theme::rebuildPalette(bool dark)
         p.border = withAlpha(kInk, 0.075);
         p.borderStrong = withAlpha(kInk, 0.14);
         p.text = QColor(0x0F, 0x1A, 0x2E);
-        p.textMuted = QColor(0x4A, 0x5A, 0x70);
-        p.textFaint = QColor(0x77, 0x85, 0x99);
+        p.textMuted = QColor(0x3E, 0x4D, 0x63);
+        p.textFaint = QColor(0x63, 0x72, 0x87);
         p.accent = QColor(0x0E, 0xA5, 0xE9);
         p.accentHover = QColor(0x38, 0xBD, 0xF8);
         p.accentPressed = QColor(0x02, 0x84, 0xC7);
@@ -213,6 +216,115 @@ QString Theme::styleSheet() const
     return s;
 }
 
+QStringList Theme::fontFamilies() const
+{
+    QStringList families;
+    if (!m_fontFamily.isEmpty())
+        families << m_fontFamily;
+
+    static const QStringList fallbacks = {
+        QStringLiteral("JetBrains Mono"),
+        QStringLiteral("Cascadia Mono"),
+        QStringLiteral("Consolas"),
+        QStringLiteral("Microsoft YaHei UI"),
+        QStringLiteral("Microsoft YaHei"),
+    };
+
+    for (const QString &fallback : fallbacks) {
+        if (!families.contains(fallback, Qt::CaseInsensitive))
+            families << fallback;
+    }
+    return families;
+}
+
+QStringList Theme::availableFamilies()
+{
+    static const QStringList candidates = {
+        QStringLiteral("Microsoft YaHei UI"),
+        QStringLiteral("JetBrains Mono"),
+        QStringLiteral("Sarasa Mono SC"),
+        QStringLiteral("Cascadia Code"),
+        QStringLiteral("Consolas"),
+        QStringLiteral("Segoe UI"),
+    };
+
+    const QStringList installed = QFontDatabase::families();
+    QStringList result;
+    for (const QString &family : candidates) {
+        if (installed.contains(family, Qt::CaseInsensitive))
+            result << family;
+    }
+    return result;
+}
+
+void Theme::loadFontSettings()
+{
+    m_fontFamily = SettingsStore::instance().string(QStringLiteral("appearance/fontFamily"));
+    m_fontScale = SettingsStore::instance()
+                      .string(QStringLiteral("appearance/fontScale"), QStringLiteral("1.0"))
+                      .toDouble();
+    if (m_fontScale < 0.85 || m_fontScale > 1.30)
+        m_fontScale = 1.0;
+    m_appliedScale = m_fontScale;
+}
+
+void Theme::setFontFamily(const QString &family)
+{
+    if (m_fontFamily == family)
+        return;
+
+    m_fontFamily = family;
+    SettingsStore::instance().setString(QStringLiteral("appearance/fontFamily"), family);
+    applyFontToWidgets(true, false);
+    emit fontChanged();
+}
+
+void Theme::setFontScale(qreal scale)
+{
+    const qreal next = qBound(0.85, scale, 1.30);
+    if (qFuzzyCompare(m_fontScale, next))
+        return;
+
+    m_fontScale = next;
+    SettingsStore::instance().setString(QStringLiteral("appearance/fontScale"),
+                                        QString::number(m_fontScale, 'f', 2));
+    applyFontToWidgets(false, true);
+    emit fontChanged();
+}
+
+void Theme::applyFontToWidgets(bool family, bool scale)
+{
+    if (!qApp)
+        return;
+
+    if (family) {
+        const QStringList families = fontFamilies();
+        const QList<QWidget *> widgets = QApplication::allWidgets();
+        for (QWidget *widget : widgets) {
+            QFont font = widget->font();
+            font.setFamilies(families);
+            widget->setFont(font);
+        }
+    }
+
+    if (scale) {
+        const qreal ratio = m_fontScale / m_appliedScale;
+        if (!qFuzzyCompare(ratio, 1.0)) {
+            const QList<QWidget *> widgets = QApplication::allWidgets();
+            for (QWidget *widget : widgets) {
+                QFont font = widget->font();
+                const int pixelSize = font.pixelSize();
+                if (pixelSize > 0)
+                    font.setPixelSize(qMax(9, qRound(pixelSize * ratio)));
+                widget->setFont(font);
+            }
+        }
+        m_appliedScale = m_fontScale;
+    }
+
+    qApp->setFont(uiFont(13));
+}
+
 QString Theme::modeName(Mode mode)
 {
     switch (mode) {
@@ -248,14 +360,11 @@ QFont uiFont(int pixelSize, QFont::Weight weight)
     if (weight > QFont::Normal)
         weight = QFont::Bold;
 
+    const Theme &theme = Theme::instance();
+
     QFont f;
-    // 等宽优先：Sarasa Mono SC 中英文等宽且统一，缺失时回退到其它等宽字体
-    f.setFamilies({QStringLiteral("Sarasa Mono SC"),
-                   QStringLiteral("JetBrains Mono"),
-                   QStringLiteral("Cascadia Mono"),
-                   QStringLiteral("Consolas"),
-                   QStringLiteral("Microsoft YaHei UI")});
-    f.setPixelSize(pixelSize + 1);
+    f.setFamilies(theme.fontFamilies());
+    f.setPixelSize(qMax(9, qRound(pixelSize * theme.fontScale())));
     f.setWeight(weight);
     f.setStyleStrategy(QFont::PreferAntialias);
     return f;

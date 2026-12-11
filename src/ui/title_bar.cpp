@@ -31,14 +31,21 @@ TitleBar::TitleBar(QWidget *parent)
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
     auto *layout = new QHBoxLayout(this);
-    layout->setContentsMargins(26, 0, 12, 0);
+    layout->setContentsMargins(18, 0, 12, 0);
     layout->setSpacing(8);
+
+    m_back = new IconButton(QStringLiteral("chevron-left"), 32, 17, this);
+    m_back->setVariant(IconButton::Variant::Ghost);
+    m_back->setRadius(9);
+    m_back->setToolTip(QStringLiteral("返回"));
+    m_back->setVisible(false);
+    layout->addWidget(m_back, 0, Qt::AlignVCenter);
 
     m_title = new QLabel(this);
     m_title->setFont(uiFont(16, QFont::Bold));
 
     m_subtitle = new QLabel(this);
-    m_subtitle->setFont(uiFont(11));
+    m_subtitle->setFont(uiFont(12));
     m_subtitle->setVisible(false);
 
     layout->addWidget(m_title);
@@ -63,6 +70,7 @@ TitleBar::TitleBar(QWidget *parent)
     layout->addWidget(m_close, 0, Qt::AlignVCenter);
 
     connect(m_theme, &QAbstractButton::clicked, this, &TitleBar::cycleTheme);
+    connect(m_back, &QAbstractButton::clicked, this, &TitleBar::backRequested);
     connect(m_minimize, &QAbstractButton::clicked, this, &TitleBar::minimizeRequested);
     connect(m_maximize, &QAbstractButton::clicked, this, &TitleBar::maximizeRequested);
     connect(m_close, &QAbstractButton::clicked, this, &TitleBar::closeRequested);
@@ -86,6 +94,11 @@ void TitleBar::setMaximized(bool maximized)
 {
     m_maximize->setIconName(maximized ? QStringLiteral("restore") : QStringLiteral("maximize"));
     m_maximize->setToolTip(maximized ? QStringLiteral("还原") : QStringLiteral("最大化"));
+}
+
+void TitleBar::setBackVisible(bool visible)
+{
+    m_back->setVisible(visible);
 }
 
 void TitleBar::refreshTheme()
@@ -134,15 +147,7 @@ void TitleBar::cycleTheme()
 
 void TitleBar::paintEvent(QPaintEvent *)
 {
-    // 标题栏本身保持透明，让背景光斑一直透上来
-
-    QPainter painter(this);
-    const Palette &palette = Theme::instance().palette();
-
-    // 底部分隔线：只画在内容区一侧，避免把整个窗口切断
-    const int left = 26;
-    painter.setPen(QPen(Theme::withAlpha(palette.border, 0.55), 1.0));
-    painter.drawLine(left, height() - 1, width() - 12, height() - 1);
+    // 标题栏保持完全透明，不要分隔线，让背景光斑自然过渡到内容区
 }
 
 void TitleBar::mousePressEvent(QMouseEvent *event)

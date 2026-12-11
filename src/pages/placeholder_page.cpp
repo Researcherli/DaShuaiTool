@@ -101,7 +101,7 @@ PlaceholderPage::PlaceholderPage(Module *module, QWidget *parent)
     card->body()->addWidget(description);
 
     auto *status = new QLabel(QStringLiteral("该模块尚未接入，正在规划中"), card);
-    status->setFont(uiFont(11, QFont::Medium));
+    status->setFont(uiFont(12, QFont::Medium));
     status->setAlignment(Qt::AlignCenter);
     status->setStyleSheet(
         QStringLiteral("QLabel { color: %1; background-color: %2; border-radius: 8px;"

@@ -20,14 +20,6 @@ namespace {
 
 const QColor kWhite(255, 255, 255);
 
-QLabel *makeGroupLabel(const QString &text, QWidget *parent)
-{
-    auto *label = new QLabel(text, parent);
-    label->setFont(uiFont(10, QFont::DemiBold));
-    label->setContentsMargins(11, 0, 0, 0);
-    return label;
-}
-
 /// 品牌标记：圆角渐变方块 + 内嵌 logo
 class LogoMark : public QWidget
 {
@@ -201,7 +193,7 @@ Sidebar::Sidebar(QWidget *parent)
     auto *name = new QLabel(QStringLiteral("DaSTo"), this);
     name->setFont(uiFont(15, QFont::Bold));
     auto *tagline = new QLabel(QStringLiteral("一体化辅助工具箱"), this);
-    tagline->setFont(uiFont(10));
+    tagline->setFont(uiFont(11));
     nameColumn->addWidget(name);
     nameColumn->addWidget(tagline);
 
@@ -209,53 +201,36 @@ Sidebar::Sidebar(QWidget *parent)
     brandRow->addStretch(1);
     root->addLayout(brandRow);
 
-    root->addSpacing(20);
+    root->addSpacing(26);
 
-    // 导航分组
-    auto *navLabel = makeGroupLabel(QStringLiteral("导航"), this);
-    root->addWidget(navLabel);
-    root->addSpacing(2);
-
+    // 导航：主页 + 工具（工具项由 populate 动态填充）
     auto *homeItem = createItem(QStringLiteral("home"), QStringLiteral("home"),
                                 QStringLiteral("主页"));
     root->addWidget(homeItem);
 
-    root->addSpacing(16);
-
-    auto *toolsLabel = makeGroupLabel(QStringLiteral("工具"), this);
-    root->addWidget(toolsLabel);
-    root->addSpacing(2);
+    root->addSpacing(6);
 
     m_toolsLayout = new QVBoxLayout;
     m_toolsLayout->setContentsMargins(0, 0, 0, 0);
-    m_toolsLayout->setSpacing(2);
+    m_toolsLayout->setSpacing(4);
     root->addLayout(m_toolsLayout);
 
     root->addStretch(1);
-
-    // 底部分隔线
-    auto *divider = new QWidget(this);
-    divider->setFixedHeight(1);
-    divider->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    divider->setObjectName(QStringLiteral("sidebarDivider"));
-    root->addWidget(divider);
-    root->addSpacing(8);
 
     auto *settingsItem = createItem(QStringLiteral("settings"), QStringLiteral("sliders"),
                                     QStringLiteral("设置"));
     root->addWidget(settingsItem);
 
-    auto *version = new QLabel(QStringLiteral("v%1 · 框架预览")
+    auto *version = new QLabel(QStringLiteral("v%1")
                                    .arg(QCoreApplication::applicationVersion()),
                                this);
-    version->setFont(uiFont(10));
-    version->setContentsMargins(12, 8, 0, 0);
+    version->setFont(uiFont(11));
+    version->setContentsMargins(12, 10, 0, 0);
     version->setObjectName(QStringLiteral("sidebarVersion"));
     root->addWidget(version);
 
     // 需要在主题变化时统一刷新文字颜色，这里用对象名配合调色板
-    connect(&Theme::instance(), &Theme::changed, this, [this, navLabel, toolsLabel, name, tagline,
-                                                        version, divider]() {
+    connect(&Theme::instance(), &Theme::changed, this, [this, name, tagline, version]() {
         const Palette &palette = Theme::instance().palette();
 
         auto apply = [](QLabel *label, const QColor &color) {
@@ -266,12 +241,7 @@ Sidebar::Sidebar(QWidget *parent)
 
         apply(name, palette.text);
         apply(tagline, palette.textFaint);
-        apply(navLabel, palette.textFaint);
-        apply(toolsLabel, palette.textFaint);
         apply(version, palette.textFaint);
-
-        divider->setStyleSheet(QStringLiteral("background-color: %1;")
-                                   .arg(Theme::withAlpha(palette.border, 0.8).name(QColor::HexArgb)));
 
         for (SidebarItem *item : std::as_const(m_items))
             item->refreshTheme();
@@ -289,14 +259,9 @@ Sidebar::Sidebar(QWidget *parent)
         p2.setColor(QPalette::WindowText, palette.textFaint);
         tagline->setPalette(p2);
 
-        QPalette p3 = navLabel->palette();
+        QPalette p3 = version->palette();
         p3.setColor(QPalette::WindowText, palette.textFaint);
-        navLabel->setPalette(p3);
-        toolsLabel->setPalette(p3);
         version->setPalette(p3);
-
-        divider->setStyleSheet(QStringLiteral("background-color: %1;")
-                                   .arg(Theme::withAlpha(palette.border, 0.8).name(QColor::HexArgb)));
     }
 }
 
@@ -366,12 +331,15 @@ void Sidebar::paintEvent(QPaintEvent *)
         painter.setClipPath(path);
     }
 
-    const QColor base = dark ? Theme::withAlpha(QColor(0, 0, 0), 0.26)
-                             : Theme::withAlpha(kWhite, 0.55);
+    const QColor base = dark ? Theme::withAlpha(QColor(0, 0, 0), 0.18)
+                             : Theme::withAlpha(kWhite, 0.42);
     painter.fillRect(rect(), base);
 
-    painter.setPen(QPen(Theme::withAlpha(palette.border, 0.85), 1.0));
-    painter.drawLine(width() - 1, 0, width() - 1, height());
+    // 右侧用极淡的渐变收边，替代生硬的 1px 分隔线
+    QLinearGradient edge(width() - 16, 0, width(), 0);
+    edge.setColorAt(0.0, Qt::transparent);
+    edge.setColorAt(1.0, Theme::withAlpha(palette.shadow, dark ? 0.12 : 0.05));
+    painter.fillRect(QRectF(width() - 16, 0, 16, height()), edge);
 }
 
 } // namespace dsto

@@ -76,6 +76,20 @@ public:
     const Palette &palette() const { return m_palette; }
     const Metrics &metrics() const { return m_metrics; }
 
+    /// 字体：空字符串表示使用默认字体链
+    QString fontFamily() const { return m_fontFamily; }
+    void setFontFamily(const QString &family);
+
+    /// 字号缩放，1.0 为基准
+    qreal fontScale() const { return m_fontScale; }
+    void setFontScale(qreal scale);
+
+    /// 完整字体链：用户选择的字体优先，其余作为回退
+    QStringList fontFamilies() const;
+
+    /// 系统里实际存在、可作为选项的字体
+    static QStringList availableFamilies();
+
     /// 全局 QSS（滚动条、菜单、提示等公共控件）
     QString styleSheet() const;
 
@@ -87,16 +101,23 @@ public:
 
 signals:
     void changed();
+    void fontChanged();
 
 private:
     Theme();
     void resolve();
     void rebuildPalette(bool dark);
+    void applyFontToWidgets(bool family, bool scale);
+    void loadFontSettings();
 
     Palette m_palette;
     Metrics m_metrics;
     Mode m_mode = Mode::System;
     bool m_dark = true;
+
+    QString m_fontFamily;
+    qreal m_fontScale = 1.0;
+    qreal m_appliedScale = 1.0;
 };
 
 /// 统一的字体构造：像素字号 + 字重，带回退字体链。

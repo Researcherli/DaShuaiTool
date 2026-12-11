@@ -20,6 +20,9 @@ public:
     void setSubtitle(const QString &subtitle);
     void setMaximized(bool maximized);
 
+    /// 设置等独立界面下显示返回按钮
+    void setBackVisible(bool visible);
+
     void refreshTheme();
 
     static constexpr int kHeight = 62;
@@ -28,6 +31,7 @@ signals:
     void minimizeRequested();
     void maximizeRequested();
     void closeRequested();
+    void backRequested();
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -37,6 +41,7 @@ protected:
 private:
     void cycleTheme();
 
+    IconButton *m_back = nullptr;
     QLabel *m_title = nullptr;
     QLabel *m_subtitle = nullptr;
     IconButton *m_theme = nullptr;

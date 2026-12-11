@@ -12,7 +12,6 @@
 #include <QAbstractAnimation>
 #include <QCoreApplication>
 #include <QDate>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
@@ -153,7 +152,7 @@ public:
         layout->addWidget(titleLabel);
 
         auto *hintLabel = new QLabel(hint, this);
-        hintLabel->setFont(uiFont(11));
+        hintLabel->setFont(uiFont(12));
         hintLabel->setAlignment(Qt::AlignCenter);
         hintLabel->setWordWrap(true);
         layout->addWidget(hintLabel);
@@ -231,7 +230,7 @@ void HomePage::build()
     textColumn->setContentsMargins(0, 0, 0, 0);
     textColumn->setSpacing(0);
 
-    auto *eyebrow = makeLabel(todayText(), 10, QFont::DemiBold, Role::Faint);
+    auto *eyebrow = makeLabel(todayText(), 11, QFont::DemiBold, Role::Faint);
     QFont eyebrowFont = eyebrow->font();
     eyebrowFont.setLetterSpacing(QFont::AbsoluteSpacing, 0.8);
     eyebrow->setFont(eyebrowFont);
@@ -255,16 +254,14 @@ void HomePage::build()
     buttonRow->setContentsMargins(0, 0, 0, 0);
     buttonRow->setSpacing(12);
 
-    auto *browse = new PillButton(QStringLiteral("浏览全部模块"), QStringLiteral("grid"), hero);
+    auto *browse = new PillButton(QStringLiteral("查看工具"), QStringLiteral("grid"), hero);
     browse->setVariant(PillButton::Variant::Primary);
     connect(browse, &QAbstractButton::clicked, this, &HomePage::scrollToModules);
     buttonRow->addWidget(browse);
 
     const int total = ModuleRegistry::instance().count();
-    const int planned = total - ModuleRegistry::instance().availableCount();
-    auto *summary = makeLabel(
-        QStringLiteral("%1 个模块 · %2 个规划中").arg(total).arg(qMax(0, planned)), 12,
-        QFont::Normal, Role::Faint);
+    auto *summary = makeLabel(QStringLiteral("%1 个工具可用").arg(total), 12, QFont::Normal,
+                              Role::Faint);
     buttonRow->addWidget(summary);
     buttonRow->addStretch(1);
 
@@ -285,39 +282,21 @@ void HomePage::build()
     sectionLayout->setContentsMargins(0, 0, 0, 0);
     sectionLayout->setSpacing(14);
 
-    auto *header = new SectionHeader(QStringLiteral("功能模块"), QString(), m_moduleSection);
-    m_moduleCount = new QLabel(m_moduleSection);
-    m_moduleCount->setFont(uiFont(11, QFont::Medium));
-    m_moduleCount->setText(QStringLiteral("%1 个").arg(total));
-    m_moduleCount->setStyleSheet(
-        QStringLiteral("QLabel { color: %1; background-color: %2; border-radius: 7px;"
-                       " padding: 3px 9px; }")
-            .arg(Theme::instance().palette().textFaint.name(QColor::HexArgb),
-                 Theme::instance().palette().surface.name(QColor::HexArgb)));
-    header->actions()->addWidget(m_moduleCount);
+    auto *header = new SectionHeader(QStringLiteral("工具"), QString(), m_moduleSection);
     sectionLayout->addWidget(header);
 
-    auto *grid = new QGridLayout;
-    grid->setContentsMargins(0, 0, 0, 0);
-    grid->setHorizontalSpacing(12);
-    grid->setVerticalSpacing(12);
+    auto *moduleList = new QVBoxLayout;
+    moduleList->setContentsMargins(0, 0, 0, 0);
+    moduleList->setSpacing(10);
 
-    int column = 0;
-    int row = 0;
     const QList<Module *> modules = ModuleRegistry::instance().homeModules();
     for (Module *module : modules) {
         auto *tile = new FeatureTile(module, m_moduleSection);
         connect(tile, &FeatureTile::activated, this, &HomePage::navigateRequested);
-        grid->addWidget(tile, row, column);
-        if (++column == 3) {
-            column = 0;
-            ++row;
-        }
+        moduleList->addWidget(tile);
     }
-    for (int c = 0; c < 3; ++c)
-        grid->setColumnStretch(c, 1);
+    sectionLayout->addLayout(moduleList);
 
-    sectionLayout->addLayout(grid);
     m_contentLayout->addWidget(m_moduleSection);
 
     // ------------------------------------------------------------ 底部两栏
@@ -329,6 +308,7 @@ void HomePage::build()
     activity->setRadius(20);
     activity->setContentMargins(QMargins(24, 20, 24, 20));
     activity->setSpacing(10);
+    activity->setMaximumHeight(196);
     activity->body()->addWidget(makeLabel(QStringLiteral("最近活动"), 14, QFont::DemiBold, Role::Text));
     activity->body()->addWidget(new EmptyState(QStringLiteral("clock"), QStringLiteral("还没有记录"),
                                                QStringLiteral("使用任意模块后，最近的操作会出现在这里"),
@@ -339,6 +319,7 @@ void HomePage::build()
     overview->setRadius(20);
     overview->setContentMargins(QMargins(24, 20, 24, 22));
     overview->setSpacing(13);
+    overview->setMaximumHeight(196);
     overview->body()->addWidget(makeLabel(QStringLiteral("系统概览"), 14, QFont::DemiBold, Role::Text));
 
     auto addInfoRow = [this, overview](const QString &key, QLabel *value) {
@@ -371,9 +352,10 @@ void HomePage::build()
 
     // ------------------------------------------------------------ 页脚
     auto *footer = makeLabel(QStringLiteral("DaSTo · 框架预览版 · 模块化设计与主题令牌驱动"),
-                             11, QFont::Normal, Role::Faint);
+                             12, QFont::Normal, Role::Faint);
     footer->setAlignment(Qt::AlignCenter);
     m_contentLayout->addWidget(footer);
+    m_contentLayout->addStretch(1);
 }
 
 QLabel *HomePage::makeLabel(const QString &text, int pixelSize, QFont::Weight weight, Role role)
@@ -412,13 +394,6 @@ void HomePage::refreshTheme()
 
     if (m_themeValue)
         m_themeValue->setText(Theme::modeName(Theme::instance().mode()));
-
-    if (m_moduleCount) {
-        m_moduleCount->setStyleSheet(
-            QStringLiteral("QLabel { color: %1; background-color: %2; border-radius: 7px;"
-                           " padding: 3px 9px; }")
-                .arg(palette.textFaint.name(QColor::HexArgb), palette.surface.name(QColor::HexArgb)));
-    }
 
     update();
 }

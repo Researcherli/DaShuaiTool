@@ -38,7 +38,7 @@ SystemInfoPage::SystemInfoPage(QWidget *parent)
 {
     build();
 
-    m_timer->setInterval(2000);
+    m_timer->setInterval(1000);
     connect(m_timer, &QTimer::timeout, this, &SystemInfoPage::refreshUi);
 
     connect(&Theme::instance(), &Theme::changed, this, &SystemInfoPage::refreshTheme);

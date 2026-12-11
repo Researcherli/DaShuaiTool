@@ -98,39 +98,39 @@ FeatureTile::FeatureTile(Module *module, QWidget *parent)
 {
     setInteractive(true);
     setVariant(Variant::Glass);
-    setContentMargins(QMargins(14, 13, 12, 13));
+    setContentMargins(QMargins(18, 14, 16, 14));
     setSpacing(0);
-    setFixedHeight(84);
+    setFixedHeight(80);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
     const QColor tint = tintForModule(module);
 
     auto *row = new QHBoxLayout;
     row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(12);
+    row->setSpacing(14);
 
-    m_iconTile = new TileIcon(module->iconName(), tint, 38, this);
+    m_iconTile = new TileIcon(module->iconName(), tint, 44, this);
     row->addWidget(m_iconTile, 0, Qt::AlignVCenter);
 
     auto *textColumn = new QVBoxLayout;
     textColumn->setContentsMargins(0, 0, 0, 0);
-    textColumn->setSpacing(2);
+    textColumn->setSpacing(3);
 
     m_title = new QLabel(module->title(), this);
-    m_title->setFont(uiFont(14, QFont::Bold));
+    m_title->setFont(uiFont(15, QFont::Bold));
     m_title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     textColumn->addWidget(m_title);
 
     m_status = new QLabel(this);
-    m_status->setFont(uiFont(11));
+    m_status->setFont(uiFont(12));
     m_status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     textColumn->addWidget(m_status);
 
     row->addLayout(textColumn, 1);
 
-    m_arrow = new IconButton(QStringLiteral("arrow-up-right"), 26, 14, this);
+    m_arrow = new IconButton(QStringLiteral("chevron-right"), 28, 15, this);
     m_arrow->setVariant(IconButton::Variant::Ghost);
-    m_arrow->setRadius(7);
+    m_arrow->setRadius(8);
     row->addWidget(m_arrow, 0, Qt::AlignVCenter);
 
     body()->addLayout(row);

@@ -66,25 +66,30 @@ void MainWindow::setupUi()
     m_backdrop = new Backdrop(this);
     setCentralWidget(m_backdrop);
 
-    auto *rootLayout = new QHBoxLayout(m_backdrop);
+    // 标题栏横跨整个窗口，下面是可切换的主体（主界面 / 设置）
+    auto *rootLayout = new QVBoxLayout(m_backdrop);
     rootLayout->setContentsMargins(0, 0, 0, 0);
     rootLayout->setSpacing(0);
 
-    m_sidebar = new Sidebar(m_backdrop);
-    rootLayout->addWidget(m_sidebar);
-
-    auto *mainColumn = new QVBoxLayout;
-    mainColumn->setContentsMargins(0, 0, 0, 0);
-    mainColumn->setSpacing(0);
-
     m_titleBar = new TitleBar(m_backdrop);
-    mainColumn->addWidget(m_titleBar);
+    rootLayout->addWidget(m_titleBar);
 
-    m_pages = new QStackedWidget(m_backdrop);
-    m_pages->setContentsMargins(0, 0, 0, 0);
-    mainColumn->addWidget(m_pages, 1);
+    m_body = new QStackedWidget(m_backdrop);
+    rootLayout->addWidget(m_body, 1);
 
-    rootLayout->addLayout(mainColumn, 1);
+    // 主界面：侧边栏 + 页面区
+    m_mainView = new QWidget(m_body);
+    auto *mainLayout = new QHBoxLayout(m_mainView);
+    mainLayout->setContentsMargins(0, 0, 0, 0);
+    mainLayout->setSpacing(0);
+
+    m_sidebar = new Sidebar(m_mainView);
+    mainLayout->addWidget(m_sidebar);
+
+    m_pages = new QStackedWidget(m_mainView);
+    mainLayout->addWidget(m_pages, 1);
+
+    m_body->addWidget(m_mainView);
 
     connect(m_titleBar, &TitleBar::minimizeRequested, this, &QWidget::showMinimized);
     connect(m_titleBar, &TitleBar::maximizeRequested, this, [this]() {
@@ -94,6 +99,10 @@ void MainWindow::setupUi()
             showMaximized();
     });
     connect(m_titleBar, &TitleBar::closeRequested, this, &QWidget::close);
+    connect(m_titleBar, &TitleBar::backRequested, this, [this]() {
+        const QString target = m_lastPage.isEmpty() ? QStringLiteral("home") : m_lastPage;
+        navigateToInternal(target, true);
+    });
 }
 
 void MainWindow::setupRoutes()
@@ -104,10 +113,6 @@ void MainWindow::setupRoutes()
         auto *page = new HomePage(parent);
         connect(page, &HomePage::navigateRequested, this, &MainWindow::navigateTo);
         return page;
-    });
-
-    m_router->registerPage(QStringLiteral("settings"), [](QWidget *parent) -> QWidget * {
-        return new SettingsPage(parent);
     });
 
     for (Module *module : ModuleRegistry::instance().all()) {
@@ -134,10 +139,16 @@ void MainWindow::setupRoutes()
     m_sidebar->populate(ModuleRegistry::instance().sidebarModules());
     connect(m_sidebar, &Sidebar::navigateRequested, this, &MainWindow::navigateTo);
 
-    // 恢复到上次停留的页面，首次启动回到主页
+    // 恢复到上次停留的页面，首次启动回到主页。
+    // 首屏不走淡入动画：动画在窗口 show 之前启动会让页面停留在透明状态
     const QString lastPage =
         SettingsStore::instance().string(QStringLiteral("window/lastPage"), QStringLiteral("home"));
-    navigateTo(m_router->hasPage(lastPage) ? lastPage : QStringLiteral("home"));
+    if (lastPage == QStringLiteral("settings")) {
+        navigateToInternal(QStringLiteral("settings"), false);
+    } else {
+        const QString target = m_router->hasPage(lastPage) ? lastPage : QStringLiteral("home");
+        navigateToInternal(target, false);
+    }
 }
 
 void MainWindow::showPage(const QString &id)
@@ -147,13 +158,44 @@ void MainWindow::showPage(const QString &id)
 
 void MainWindow::navigateTo(const QString &id)
 {
+    navigateToInternal(id, true);
+}
+
+void MainWindow::navigateToInternal(const QString &id, bool animated)
+{
+    if (id == QStringLiteral("settings")) {
+        showSettings();
+        return;
+    }
+
     if (!m_router)
         return;
+
+    m_body->setCurrentWidget(m_mainView);
+    m_titleBar->setBackVisible(false);
 
     if (m_currentId == id && m_router->currentId() == id)
         return;
 
-    m_router->navigate(id);
+    m_router->navigate(id, animated);
+}
+
+void MainWindow::showSettings()
+{
+    if (!m_settingsPage) {
+        m_settingsPage = new SettingsPage(m_body);
+        m_body->addWidget(m_settingsPage);
+    }
+
+    if (m_currentId != QStringLiteral("settings") && !m_currentId.isEmpty())
+        m_lastPage = m_currentId;
+
+    m_body->setCurrentWidget(m_settingsPage);
+    m_sidebar->setCurrent(QStringLiteral("settings"));
+    m_titleBar->setTitle(QStringLiteral("设置"));
+    m_titleBar->setSubtitle(QString());
+    m_titleBar->setBackVisible(true);
+    m_currentId = QStringLiteral("settings");
 }
 
 void MainWindow::updateTitleFor(const QString &id)
