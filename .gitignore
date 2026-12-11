@@ -2,6 +2,8 @@
 build/
 out-vs/
 out/
+out-release/
+dist/
 bin/
 obj/
 
