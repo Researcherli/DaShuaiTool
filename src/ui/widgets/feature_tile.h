@@ -7,9 +7,8 @@ class QLabel;
 namespace dsto {
 
 class Module;
-class IconButton;
 
-/// 主页功能磁贴：横向紧凑布局，只保留「图标 + 名称 + 状态」。
+/// 主页功能方块：正方形卡片，上方图标、下方名称。
 /// 由 Module 数据驱动，新增模块会自动出现在主页。
 class FeatureTile : public GlassCard
 {
@@ -29,8 +28,6 @@ private:
     Module *m_module = nullptr;
     QWidget *m_iconTile = nullptr;
     QLabel *m_title = nullptr;
-    QLabel *m_status = nullptr;
-    IconButton *m_arrow = nullptr;
 };
 
 } // namespace dsto

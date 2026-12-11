@@ -98,52 +98,31 @@ FeatureTile::FeatureTile(Module *module, QWidget *parent)
 {
     setInteractive(true);
     setVariant(Variant::Glass);
-    setContentMargins(QMargins(18, 14, 16, 14));
+    setRadius(20);
+    setFixedSize(152, 152);
+    setContentMargins(QMargins(10, 12, 10, 12));
     setSpacing(0);
-    setFixedHeight(80);
-    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
     const QColor tint = tintForModule(module);
 
-    auto *row = new QHBoxLayout;
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(14);
+    auto *column = new QVBoxLayout;
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(12);
+    column->addStretch(1);
 
-    m_iconTile = new TileIcon(module->iconName(), tint, 44, this);
-    row->addWidget(m_iconTile, 0, Qt::AlignVCenter);
-
-    auto *textColumn = new QVBoxLayout;
-    textColumn->setContentsMargins(0, 0, 0, 0);
-    textColumn->setSpacing(3);
+    m_iconTile = new TileIcon(module->iconName(), tint, 54, this);
+    column->addWidget(m_iconTile, 0, Qt::AlignHCenter);
 
     m_title = new QLabel(module->title(), this);
-    m_title->setFont(uiFont(15, QFont::Bold));
-    m_title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    textColumn->addWidget(m_title);
+    m_title->setFont(uiFont(14, QFont::Bold));
+    m_title->setAlignment(Qt::AlignCenter);
+    column->addWidget(m_title);
 
-    m_status = new QLabel(this);
-    m_status->setFont(uiFont(12));
-    m_status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    textColumn->addWidget(m_status);
+    column->addStretch(1);
 
-    row->addLayout(textColumn, 1);
-
-    m_arrow = new IconButton(QStringLiteral("chevron-right"), 28, 15, this);
-    m_arrow->setVariant(IconButton::Variant::Ghost);
-    m_arrow->setRadius(8);
-    row->addWidget(m_arrow, 0, Qt::AlignVCenter);
-
-    body()->addLayout(row);
-
-    const bool available = module && module->available();
-    if (!available && module && !module->badge().isEmpty())
-        m_status->setText(module->badge());
-    else
-        m_status->setText(available ? QStringLiteral("可用") : QStringLiteral("规划中"));
+    body()->addLayout(column);
 
     connect(this, &GlassCard::clicked, this,
-            [this]() { emit activated(m_module ? m_module->id() : QString()); });
-    connect(m_arrow, &QAbstractButton::clicked, this,
             [this]() { emit activated(m_module ? m_module->id() : QString()); });
     connect(&Theme::instance(), &Theme::changed, this, &FeatureTile::refreshTheme);
 
@@ -153,15 +132,10 @@ FeatureTile::FeatureTile(Module *module, QWidget *parent)
 void FeatureTile::refreshTheme()
 {
     const Palette &palette = Theme::instance().palette();
-    const bool available = m_module && m_module->available();
 
     QPalette titlePalette = m_title->palette();
     titlePalette.setColor(QPalette::WindowText, palette.text);
     m_title->setPalette(titlePalette);
-
-    QPalette statusPalette = m_status->palette();
-    statusPalette.setColor(QPalette::WindowText, available ? palette.success : palette.textMuted);
-    m_status->setPalette(statusPalette);
 
     if (auto *tile = static_cast<TileIcon *>(m_iconTile))
         tile->setContent(m_module ? m_module->iconName() : QString(), tintForModule(m_module));

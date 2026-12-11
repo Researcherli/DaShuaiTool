@@ -1,6 +1,7 @@
 #include "app/app_icon.h"
 #include "app/theme.h"
 #include "core/module_registry.h"
+#include "modules/base_converter_module.h"
 #include "modules/system_info_module.h"
 #include "ui/main_window.h"
 
@@ -44,6 +45,7 @@ int main(int argc, char *argv[])
 
     // 注册功能模块：新增工具只需在这里加一行
     dsto::ModuleRegistry::instance().add(std::make_unique<dsto::SystemInfoModule>());
+    dsto::ModuleRegistry::instance().add(std::make_unique<dsto::BaseConverterModule>());
 
     // 构建期工具：--export-icon=目录，导出各尺寸图标 PNG
     for (const QString &argument : arguments) {

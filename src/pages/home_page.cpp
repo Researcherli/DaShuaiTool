@@ -285,16 +285,17 @@ void HomePage::build()
     auto *header = new SectionHeader(QStringLiteral("工具"), QString(), m_moduleSection);
     sectionLayout->addWidget(header);
 
-    auto *moduleList = new QVBoxLayout;
+    auto *moduleList = new QHBoxLayout;
     moduleList->setContentsMargins(0, 0, 0, 0);
-    moduleList->setSpacing(10);
+    moduleList->setSpacing(14);
 
     const QList<Module *> modules = ModuleRegistry::instance().homeModules();
     for (Module *module : modules) {
         auto *tile = new FeatureTile(module, m_moduleSection);
         connect(tile, &FeatureTile::activated, this, &HomePage::navigateRequested);
-        moduleList->addWidget(tile);
+        moduleList->addWidget(tile, 0, Qt::AlignLeft);
     }
+    moduleList->addStretch(1);
     sectionLayout->addLayout(moduleList);
 
     m_contentLayout->addWidget(m_moduleSection);

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(DaSTo VERSION 0.1.7 LANGUAGES CXX)
+project(DaSTo VERSION 0.1.8 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -55,6 +55,8 @@ set(DSTO_SOURCES
     src/ui/widgets/section_header.cpp
     src/ui/widgets/feature_tile.h
     src/ui/widgets/feature_tile.cpp
+    src/ui/widgets/bit_grid.h
+    src/ui/widgets/bit_grid.cpp
     src/ui/widgets/arc_progress.h
     src/ui/widgets/arc_progress.cpp
     src/ui/widgets/thin_progress_bar.h
@@ -68,9 +70,13 @@ set(DSTO_SOURCES
     src/pages/settings_page.cpp
     src/pages/system_info_page.h
     src/pages/system_info_page.cpp
+    src/pages/base_converter_page.h
+    src/pages/base_converter_page.cpp
 
     src/modules/system_info_module.h
     src/modules/system_info_module.cpp
+    src/modules/base_converter_module.h
+    src/modules/base_converter_module.cpp
 )
 
 # Windows 可执行文件图标（资源管理器与桌面快捷方式都会用它）
