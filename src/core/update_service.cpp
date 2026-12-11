@@ -9,15 +9,18 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QUrl>
 #include <QVersionNumber>
+#include <QXmlStreamReader>
 
 namespace dsto {
 namespace {
 
 const QString kRepoSlug = QStringLiteral("Researcherli/DaShuaiTool");
 const QString kLatestApi = QStringLiteral("https://api.github.com/repos/%1/releases/latest");
+const QString kFeedUrl = QStringLiteral("https://github.com/%1/releases.atom");
 const QString kUserAgent = QStringLiteral("DaSTo-Updater/1.0");
 
 QString stripLeadingV(const QString &text)
@@ -34,6 +37,53 @@ bool looksLikeAsset(const QString &name, const QString &suffix)
 }
 
 /// 默认走 GitHub 官方 API；设置 DSTO_UPDATE_API 可指向自建更新服务
+/// 把 GitHub 返回的 Markdown / HTML 说明整理成可读的多行纯文本
+QString simplifyNotes(const QString &raw)
+{
+    if (raw.trimmed().isEmpty())
+        return QString();
+
+    QString text = raw;
+
+    // Atom feed 的说明是转义后的 HTML，先去掉标签
+    text.remove(QRegularExpression(QStringLiteral("<[^>]*>")));
+    text.replace(QStringLiteral("&lt;"), QStringLiteral("<"));
+    text.replace(QStringLiteral("&gt;"), QStringLiteral(">"));
+    text.replace(QStringLiteral("&quot;"), QStringLiteral("\""));
+    text.replace(QStringLiteral("&#39;"), QStringLiteral("'"));
+    text.replace(QStringLiteral("&nbsp;"), QStringLiteral(" "));
+    text.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
+
+    QStringList lines;
+    const QStringList rawLines = text.split(QLatin1Char('\n'));
+    for (QString line : rawLines) {
+        line = line.trimmed();
+        if (line.isEmpty())
+            continue;
+
+        // 去掉 Markdown 标题、列表符号、引用符号
+        line.remove(QRegularExpression(QStringLiteral("^#{1,6}\\s*")));
+        line.remove(QRegularExpression(QStringLiteral("^[-*+]\\s+")));
+        line.remove(QRegularExpression(QStringLiteral("^>\\s*")));
+        // 去掉加粗、行内代码标记，保留文字
+        line.replace(QRegularExpression(QStringLiteral("\\*{1,2}([^*]+)\\*{1,2}")),
+                     QStringLiteral("\\1"));
+        line.replace(QRegularExpression(QStringLiteral("`([^`]*)`")), QStringLiteral("\\1"));
+        // 链接 [文字](地址) 只留文字
+        line.replace(QRegularExpression(QStringLiteral("\\[([^\\]]*)\\]\\([^)]*\\)")),
+                     QStringLiteral("\\1"));
+
+        if (line.isEmpty())
+            continue;
+        lines << line;
+    }
+
+    QString result = lines.join(QLatin1Char('\n'));
+    if (result.size() > 600)
+        result = result.left(600) + QStringLiteral("…");
+    return result;
+}
+
 QString updateEndpoint()
 {
     const QByteArray custom = qgetenv("DSTO_UPDATE_API");
@@ -105,11 +155,10 @@ void UpdateService::handleCheckReply(QNetworkReply *reply)
         return;
     }
 
-    // 未认证的 GitHub API 有频率限制，超限返回 403
+    // 未认证的 GitHub API 有频率限制，超限时改走 Atom feed
     const int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (statusCode == 403) {
-        info.error = QStringLiteral("GitHub 接口请求过于频繁，请过一会儿再试");
-        emit checkFinished(info);
+        fetchViaFeed();
         return;
     }
 
@@ -135,7 +184,7 @@ void UpdateService::handleCheckReply(QNetworkReply *reply)
     }
 
     info.version = stripLeadingV(tag);
-    info.notes = root.value(QStringLiteral("body")).toString().trimmed();
+    info.notes = simplifyNotes(root.value(QStringLiteral("body")).toString());
     info.pageUrl = root.value(QStringLiteral("html_url")).toString();
 
     const QVersionNumber remote = QVersionNumber::fromString(info.version);
@@ -188,6 +237,89 @@ void UpdateService::handleCheckReply(QNetworkReply *reply)
     info.fileName = picked.value(QStringLiteral("name")).toString();
     info.downloadUrl = picked.value(QStringLiteral("browser_download_url")).toString();
     info.downloadSize = static_cast<qint64>(picked.value(QStringLiteral("size")).toDouble());
+
+    emit checkFinished(info);
+}
+
+void UpdateService::fetchViaFeed()
+{
+    if (m_checkReply) {
+        m_checkReply->abort();
+        m_checkReply->deleteLater();
+        m_checkReply = nullptr;
+    }
+
+    QNetworkRequest request{QUrl(kFeedUrl.arg(kRepoSlug))};
+    request.setHeader(QNetworkRequest::UserAgentHeader, kUserAgent);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::NoLessSafeRedirectPolicy);
+
+    m_checkReply = m_network->get(request);
+    connect(m_checkReply, &QNetworkReply::finished, this, [this]() {
+        QNetworkReply *reply = m_checkReply;
+        m_checkReply = nullptr;
+        if (reply)
+            handleFeedReply(reply);
+    });
+}
+
+void UpdateService::handleFeedReply(QNetworkReply *reply)
+{
+    reply->deleteLater();
+
+    UpdateInfo info;
+    info.checked = true;
+
+    if (reply->error() != QNetworkReply::NoError) {
+        info.error = QStringLiteral("网络请求失败：%1").arg(reply->errorString());
+        emit checkFinished(info);
+        return;
+    }
+
+    QXmlStreamReader xml(reply->readAll());
+    QString tag;
+    QString content;
+    bool inEntry = false;
+
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (xml.isStartElement()) {
+            if (xml.name() == QLatin1String("entry")) {
+                inEntry = true;
+            } else if (inEntry && xml.name() == QLatin1String("title")) {
+                tag = xml.readElementText();
+            } else if (inEntry && xml.name() == QLatin1String("content")) {
+                content = xml.readElementText();
+            }
+        } else if (xml.isEndElement() && xml.name() == QLatin1String("entry")) {
+            break; // 只要最新的一条
+        }
+    }
+
+    if (tag.isEmpty()) {
+        info.error = QStringLiteral("无法解析发布信息");
+        emit checkFinished(info);
+        return;
+    }
+
+    const QString version = stripLeadingV(tag);
+    info.version = version;
+    info.pageUrl = QStringLiteral("https://github.com/%1/releases/tag/%2").arg(kRepoSlug, tag);
+    info.notes = simplifyNotes(content);
+
+    const QVersionNumber remote = QVersionNumber::fromString(version);
+    const QVersionNumber local = QVersionNumber::fromString(currentVersion());
+    if (!remote.isNull() && !local.isNull() && remote <= local) {
+        info.available = false;
+        emit checkFinished(info);
+        return;
+    }
+
+    // 资产名遵循发布脚本的固定规则，可直接拼出下载地址
+    info.fileName = QStringLiteral("DaSTo-%1-setup.exe").arg(version);
+    info.downloadUrl = QStringLiteral("https://github.com/%1/releases/download/%2/%3")
+                           .arg(kRepoSlug, tag, info.fileName);
+    info.available = true;
 
     emit checkFinished(info);
 }

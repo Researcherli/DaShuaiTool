@@ -127,6 +127,7 @@ SettingsPage::SettingsPage(QWidget *parent)
     const QStringList arguments = QCoreApplication::arguments();
     if (arguments.contains(QStringLiteral("--check-update"))
         || arguments.contains(QStringLiteral("--auto-install"))) {
+        selectSection(Section::Update);
         QTimer::singleShot(400, this, [this]() { m_updater->checkForUpdates(); });
     }
 }
@@ -394,7 +395,7 @@ QWidget *SettingsPage::buildUpdate()
     m_updateState->setWordWrap(true);
     card->body()->addWidget(m_updateState);
 
-    m_updateNotes = makeLabel(QString(), 11, QFont::Normal, Role::Faint, card);
+    m_updateNotes = makeLabel(QString(), 12, QFont::Normal, Role::Muted, card);
     m_updateNotes->setWordWrap(true);
     m_updateNotes->setVisible(false);
     card->body()->addWidget(m_updateNotes);
@@ -737,10 +738,7 @@ void SettingsPage::handleCheckFinished(const UpdateInfo &info)
     applyState(State::Available, message);
 
     if (!info.notes.isEmpty()) {
-        QString notes = info.notes;
-        if (notes.size() > 240)
-            notes = notes.left(240) + QStringLiteral("…");
-        m_updateNotes->setText(notes);
+        m_updateNotes->setText(info.notes);
         m_updateNotes->setVisible(true);
     }
 

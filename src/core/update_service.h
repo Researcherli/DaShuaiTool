@@ -50,6 +50,9 @@ signals:
 
 private:
     void handleCheckReply(QNetworkReply *reply);
+    /// API 被限流时改走 Atom feed（无需认证、不限流）
+    void fetchViaFeed();
+    void handleFeedReply(QNetworkReply *reply);
 
     QNetworkAccessManager *m_network = nullptr;
     QNetworkReply *m_checkReply = nullptr;
