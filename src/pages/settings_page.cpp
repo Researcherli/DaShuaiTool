@@ -207,7 +207,6 @@ QWidget *SettingsPage::buildAppearance()
     outer->setSpacing(0);
 
     auto *inner = new QWidget(content);
-    inner->setMaximumWidth(880);
     auto *layout = new QVBoxLayout(inner);
     layout->setContentsMargins(metrics.pagePadding - 8, 10, metrics.pagePadding, 26);
     layout->setSpacing(14);
@@ -248,11 +247,9 @@ QWidget *SettingsPage::buildAppearance()
             refreshThemeButtons();
         });
         m_themeButtons.append(button);
-        themeRow->addWidget(button);
+        themeRow->addWidget(button, 1);
     }
-    themeRow->addStretch(1);
     themeCard->body()->addLayout(themeRow);
-    layout->addWidget(themeCard);
 
     // 字体与字号
     auto *fontCard = new GlassCard(content);
@@ -309,12 +306,18 @@ QWidget *SettingsPage::buildAppearance()
             refreshSizeButtons();
         });
         m_sizeButtons.append(button);
-        sizeButtons->addWidget(button);
+        sizeButtons->addWidget(button, 1);
     }
-    sizeButtons->addStretch(1);
-    sizeRow->addLayout(sizeButtons);
+    sizeRow->addLayout(sizeButtons, 1);
     fontCard->body()->addLayout(sizeRow);
-    layout->addWidget(fontCard);
+
+    // 主题与字体并排，避免卡片全宽时内容过于稀疏
+    auto *topRow = new QHBoxLayout;
+    topRow->setContentsMargins(0, 0, 0, 0);
+    topRow->setSpacing(14);
+    topRow->addWidget(themeCard, 1);
+    topRow->addWidget(fontCard, 1);
+    layout->addLayout(topRow);
 
     // 预览
     auto *previewCard = new GlassCard(content);
@@ -362,7 +365,6 @@ QWidget *SettingsPage::buildUpdate()
     outer->setSpacing(0);
 
     auto *inner = new QWidget(content);
-    inner->setMaximumWidth(880);
     auto *layout = new QVBoxLayout(inner);
     layout->setContentsMargins(metrics.pagePadding - 8, 10, metrics.pagePadding, 26);
     layout->setSpacing(14);
@@ -459,7 +461,6 @@ QWidget *SettingsPage::buildAbout()
     outer->setSpacing(0);
 
     auto *inner = new QWidget(content);
-    inner->setMaximumWidth(880);
     auto *layout = new QVBoxLayout(inner);
     layout->setContentsMargins(metrics.pagePadding - 8, 10, metrics.pagePadding, 26);
     layout->setSpacing(14);
