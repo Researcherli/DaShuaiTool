@@ -105,6 +105,14 @@ void UpdateService::handleCheckReply(QNetworkReply *reply)
         return;
     }
 
+    // 未认证的 GitHub API 有频率限制，超限返回 403
+    const int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (statusCode == 403) {
+        info.error = QStringLiteral("GitHub 接口请求过于频繁，请过一会儿再试");
+        emit checkFinished(info);
+        return;
+    }
+
     if (reply->error() != QNetworkReply::NoError) {
         info.error = QStringLiteral("网络请求失败：%1").arg(reply->errorString());
         emit checkFinished(info);

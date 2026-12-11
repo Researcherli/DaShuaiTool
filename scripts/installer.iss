@@ -47,6 +47,8 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
+; 安装包自身也用应用图标
+SetupIconFile=..\resources\app.ico
 ; 升级时自动关闭正在运行的程序
 CloseApplications=yes
 RestartApplications=no

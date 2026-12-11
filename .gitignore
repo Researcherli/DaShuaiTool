@@ -39,3 +39,5 @@ deploy_script.cmake
 Thumbs.db
 .DS_Store
 desktop.ini
+resources/icon-*.png
+resources/app-icon-*.png

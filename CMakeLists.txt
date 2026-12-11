@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(DaSTo VERSION 0.1.3 LANGUAGES CXX)
+project(DaSTo VERSION 0.1.4 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,6 +16,8 @@ set(DSTO_SOURCES
     src/app/theme.cpp
     src/app/icons.h
     src/app/icons.cpp
+    src/app/app_icon.h
+    src/app/app_icon.cpp
 
     src/core/module.h
     src/core/module_registry.h
@@ -72,6 +74,11 @@ set(DSTO_SOURCES
     src/modules/system_info_module.h
     src/modules/system_info_module.cpp
 )
+
+# Windows 可执行文件图标（资源管理器与桌面快捷方式都会用它）
+if(WIN32)
+    list(APPEND DSTO_SOURCES resources/app.rc)
+endif()
 
 qt_add_executable(DaSTo
     WIN32 MACOSX_BUNDLE

@@ -1,3 +1,4 @@
+#include "app/app_icon.h"
 #include "app/theme.h"
 #include "core/module_registry.h"
 #include "modules/sample_modules.h"
@@ -5,6 +6,7 @@
 #include "ui/main_window.h"
 
 #include <QApplication>
+#include <QDir>
 #include <QGuiApplication>
 #include <QTimer>
 
@@ -44,6 +46,20 @@ int main(int argc, char *argv[])
     // 注册功能模块：新增工具只需在这里加一行
     dsto::registerSampleModules();
     dsto::ModuleRegistry::instance().add(std::make_unique<dsto::SystemInfoModule>());
+
+    // 构建期工具：--export-icon=目录，导出各尺寸图标 PNG
+    for (const QString &argument : arguments) {
+        const QString prefix = QStringLiteral("--export-icon=");
+        if (!argument.startsWith(prefix))
+            continue;
+        const QString targetDir = argument.mid(prefix.size());
+        QDir().mkpath(targetDir);
+        for (int size : {16, 32, 48, 64, 128, 256, 512, 1024}) {
+            dsto::renderAppIcon(size).save(
+                QDir(targetDir).filePath(QStringLiteral("icon-%1.png").arg(size)));
+        }
+        return 0;
+    }
 
     dsto::MainWindow window;
     window.show();
