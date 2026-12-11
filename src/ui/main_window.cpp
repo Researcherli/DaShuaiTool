@@ -8,6 +8,7 @@
 #include "core/settings_store.h"
 #include "pages/home_page.h"
 #include "pages/placeholder_page.h"
+#include "pages/settings_page.h"
 #include "platform/window_chrome.h"
 #include "ui/backdrop.h"
 #include "ui/sidebar.h"
@@ -105,6 +106,10 @@ void MainWindow::setupRoutes()
         return page;
     });
 
+    m_router->registerPage(QStringLiteral("settings"), [](QWidget *parent) -> QWidget * {
+        return new SettingsPage(parent);
+    });
+
     for (Module *module : ModuleRegistry::instance().all()) {
         const QString id = module->id();
         m_router->registerPage(id, [this, module, id](QWidget *parent) -> QWidget * {
@@ -152,6 +157,12 @@ void MainWindow::updateTitleFor(const QString &id)
 {
     if (id == QStringLiteral("home")) {
         m_titleBar->setTitle(QStringLiteral("主页"));
+        m_titleBar->setSubtitle(QString());
+        return;
+    }
+
+    if (id == QStringLiteral("settings")) {
+        m_titleBar->setTitle(QStringLiteral("设置"));
         m_titleBar->setSubtitle(QString());
         return;
     }

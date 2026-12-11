@@ -15,7 +15,7 @@ int main(int argc, char *argv[])
     QApplication::setApplicationName(QStringLiteral("DaSTo"));
     QApplication::setApplicationDisplayName(QStringLiteral("DaSTo"));
     QApplication::setOrganizationName(QStringLiteral("DaSTo"));
-    QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    QApplication::setApplicationVersion(QStringLiteral(DSTO_VERSION));
 
     // 先建立主题（会设置全局样式与默认字体），再构建窗口
     dsto::Theme::instance();
@@ -58,7 +58,7 @@ int main(int argc, char *argv[])
             screenshotPath = argument.mid(prefix.size());
     }
     if (!screenshotPath.isEmpty()) {
-        QTimer::singleShot(1200, &window, [&window, screenshotPath]() {
+        QTimer::singleShot(2600, &window, [&window, screenshotPath]() {
             window.grab().save(screenshotPath);
             QCoreApplication::quit();
         });

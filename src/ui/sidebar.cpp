@@ -4,6 +4,7 @@
 #include "app/theme.h"
 #include "core/module.h"
 
+#include <QCoreApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLayoutItem>
@@ -244,7 +245,9 @@ Sidebar::Sidebar(QWidget *parent)
                                     QStringLiteral("设置"));
     root->addWidget(settingsItem);
 
-    auto *version = new QLabel(QStringLiteral("v0.1.0 · 框架预览"), this);
+    auto *version = new QLabel(QStringLiteral("v%1 · 框架预览")
+                                   .arg(QCoreApplication::applicationVersion()),
+                               this);
     version->setFont(uiFont(10));
     version->setContentsMargins(12, 8, 0, 0);
     version->setObjectName(QStringLiteral("sidebarVersion"));

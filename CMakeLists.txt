@@ -5,7 +5,7 @@ project(DaSTo VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Svg)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Svg Network)
 
 qt_standard_project_setup()
 
@@ -24,6 +24,8 @@ set(DSTO_SOURCES
     src/core/router.cpp
     src/core/settings_store.h
     src/core/settings_store.cpp
+    src/core/update_service.h
+    src/core/update_service.cpp
 
     src/platform/window_chrome.h
     src/platform/window_chrome.cpp
@@ -54,6 +56,8 @@ set(DSTO_SOURCES
     src/pages/home_page.cpp
     src/pages/placeholder_page.h
     src/pages/placeholder_page.cpp
+    src/pages/settings_page.h
+    src/pages/settings_page.cpp
 
     src/modules/sample_modules.h
     src/modules/sample_modules.cpp
@@ -66,12 +70,16 @@ qt_add_executable(DaSTo
 
 target_include_directories(DaSTo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
+# 版本号统一由 CMake 注入，代码里用 DSTO_VERSION
+target_compile_definitions(DaSTo PRIVATE DSTO_VERSION="${PROJECT_VERSION}")
+
 target_link_libraries(DaSTo
     PRIVATE
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets
         Qt6::Svg
+        Qt6::Network
 )
 
 if(WIN32)

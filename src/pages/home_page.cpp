@@ -10,6 +10,7 @@
 #include "ui/widgets/section_header.h"
 
 #include <QAbstractAnimation>
+#include <QCoreApplication>
 #include <QDate>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -352,7 +353,8 @@ void HomePage::build()
     };
 
     overview->body()->addWidget(
-        addInfoRow(QStringLiteral("版本"), makeLabel(QStringLiteral("0.1.0"), 12, QFont::Medium, Role::Muted)));
+        addInfoRow(QStringLiteral("版本"),
+                   makeLabel(QCoreApplication::applicationVersion(), 12, QFont::Medium, Role::Muted)));
     overview->body()->addWidget(
         addInfoRow(QStringLiteral("模块"), makeLabel(QStringLiteral("%1 个").arg(total), 12, QFont::Medium, Role::Muted)));
 
