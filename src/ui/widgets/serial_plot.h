@@ -14,6 +14,7 @@ public:
     explicit SerialPlot(QWidget *parent = nullptr);
 
     void appendValues(const QVector<double> &values);
+    void appendValuesBatch(const QVector<QVector<double>> &rows);
     void clear();
     void setMaxPoints(int points);
 

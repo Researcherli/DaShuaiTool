@@ -18,7 +18,8 @@ public:
         Primary, ///< 强调色实心
         Ghost,   ///< 透明，悬停出底色
         Soft,    ///< 浅底色
-        Outline  ///< 仅描边
+        Outline, ///< 仅描边
+        Danger   ///< 危险操作实心（关闭串口等）
     };
 
     explicit PillButton(const QString &text, const QString &iconName = QString(),

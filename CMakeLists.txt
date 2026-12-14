@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(DaSTo VERSION 0.1.13 LANGUAGES CXX)
+project(DaSTo VERSION 0.1.14 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -86,6 +86,8 @@ set(DSTO_SOURCES
     src/pages/markdown_page.cpp
     src/pages/serial_page.h
     src/pages/serial_page.cpp
+    src/pages/serial_multi_view.h
+    src/pages/serial_multi_view.cpp
 
     src/modules/system_info_module.h
     src/modules/system_info_module.cpp

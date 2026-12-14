@@ -48,6 +48,27 @@ void SerialPlot::appendValues(const QVector<double> &values)
     update();
 }
 
+void SerialPlot::appendValuesBatch(const QVector<QVector<double>> &rows)
+{
+    if (rows.isEmpty())
+        return;
+
+    for (const QVector<double> &values : rows) {
+        if (values.isEmpty())
+            continue;
+        if (m_series.size() < values.size())
+            m_series.resize(values.size());
+        for (int i = 0; i < values.size(); ++i) {
+            QVector<double> &series = m_series[i];
+            series.append(values.at(i));
+            if (series.size() > m_maxPoints)
+                series.remove(0, series.size() - m_maxPoints);
+        }
+    }
+
+    update();
+}
+
 void SerialPlot::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
@@ -96,22 +117,30 @@ void SerialPlot::paintEvent(QPaintEvent *)
         painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
     }
 
-    // 曲线
+    // 曲线：按像素宽度降采样，数据再多绘制点数也不超过窗口宽度
+    const int pixelWidth = qMax(1, int(area.width()));
     for (int s = 0; s < m_series.size(); ++s) {
         const QVector<double> &series = m_series.at(s);
         if (series.size() < 2)
             continue;
 
+        const int step = qMax(1, series.size() / pixelWidth);
         QPainterPath path;
-        for (int i = 0; i < series.size(); ++i) {
+        for (int i = 0; i < series.size(); i += step) {
             const double x = area.left() + area.width() * i / double(series.size() - 1);
             const double normalized = (series.at(i) - minValue) / (maxValue - minValue);
             const double y = area.bottom() - normalized * area.height();
-            if (i == 0)
+            if (path.elementCount() == 0)
                 path.moveTo(x, y);
             else
                 path.lineTo(x, y);
         }
+
+        const int last = series.size() - 1;
+        const double lastX = area.left() + area.width() * last / double(series.size() - 1);
+        const double lastY = area.bottom()
+                           - (series.at(last) - minValue) / (maxValue - minValue) * area.height();
+        path.lineTo(lastX, lastY);
 
         QColor color = kColors[s % kColorCount];
         painter.setPen(QPen(color, 1.6));

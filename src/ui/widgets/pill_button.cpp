@@ -154,6 +154,19 @@ void PillButton::paintEvent(QPaintEvent *)
         border = Theme::withAlpha(palette.borderStrong, 0.9 + 0.1 * hover);
         foreground = Theme::blend(palette.textMuted, palette.text, hover);
         break;
+    case Variant::Danger: {
+        const QColor from = Theme::blend(palette.danger, Theme::blend(palette.danger, kWhite, 0.15), hover);
+        QLinearGradient gradient(box.topLeft(), box.bottomLeft());
+        gradient.setColorAt(0.0, Theme::blend(from, kWhite, 0.10));
+        gradient.setColorAt(1.0, from);
+        painter.fillPath(path, gradient);
+        foreground = kWhite;
+        if (hover > 0.01) {
+            painter.setPen(QPen(Theme::withAlpha(palette.danger, 0.35 * hover), 1.0));
+            painter.drawPath(path);
+        }
+        break;
+    }
     }
 
     if (down && m_variant != Variant::Primary)
