@@ -10,6 +10,7 @@ class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QSpinBox;
+class QSyntaxHighlighter;
 class QTabWidget;
 class QTimer;
 
@@ -30,10 +31,11 @@ public:
 
 private:
     void build();
-    QWidget *buildConfigCard();
+    QWidget *buildTopBar();
     QWidget *buildReceiveCard();
     QWidget *buildSendCard();
     QLabel *buildStatusBar();
+    void showDisplaySettings();
 
     void refreshPorts();
     void toggleConnection();
@@ -78,6 +80,7 @@ private:
     QLineEdit *m_filterEdit = nullptr;
     SerialPlot *m_plot = nullptr;
     QLabel *m_valueLabel = nullptr;
+    QSyntaxHighlighter *m_highlighter = nullptr;
     QCheckBox *m_hexDisplayCheck = nullptr;
     QCheckBox *m_timestampCheck = nullptr;
     QCheckBox *m_showTxCheck = nullptr;

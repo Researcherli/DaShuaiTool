@@ -116,8 +116,8 @@ void MainWindow::setupUi()
     });
     connect(m_titleBar, &TitleBar::closeRequested, this, &QWidget::close);
     connect(m_titleBar, &TitleBar::backRequested, this, [this]() {
-        // Markdown 是独立子界面，返回直接回主界面
-        if (m_currentId == QStringLiteral("markdown")) {
+        // Markdown / 串口助手是独立子界面，返回直接回主界面
+        if (m_currentId == QStringLiteral("markdown") || m_currentId == QStringLiteral("serial")) {
             navigateToInternal(QStringLiteral("home"), true);
             return;
         }
@@ -212,11 +212,11 @@ void MainWindow::navigateToInternal(const QString &id, bool animated)
 
     m_body->setCurrentWidget(m_mainView);
 
-    // Markdown 使用独立子界面：隐藏全局侧边栏，左侧换成页面内的文件树
-    const bool markdown = (id == QStringLiteral("markdown"));
+    // Markdown / 串口助手使用独立子界面：隐藏全局侧边栏，让内容占满窗口
+    const bool subPage = (id == QStringLiteral("markdown") || id == QStringLiteral("serial"));
     if (m_sidebar)
-        m_sidebar->setVisible(!markdown);
-    m_titleBar->setBackVisible(markdown);
+        m_sidebar->setVisible(!subPage);
+    m_titleBar->setBackVisible(subPage);
 
     if (m_currentId == id && m_router->currentId() == id)
         return;
