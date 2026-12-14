@@ -62,17 +62,13 @@ QString sessionDataDir(const QString &baseDir)
 WebView::WebView(QWidget *parent)
     : QWidget(parent)
 {
-    // 需要独立的原生窗口给 WebView2 当父窗口
-    setAttribute(Qt::WA_NativeWindow);
+    // 需要独立的原生窗口给 WebView2 当父窗口。
+    // 顺序很重要：先关掉“顺带把祖先也原生化”，否则 Backdrop / 页面栈全部变成
+    // 独立 HWND，Qt 的裁剪与合成都会和原生子窗口错位。
     setAttribute(Qt::WA_DontCreateNativeAncestors);
+    setAttribute(Qt::WA_NativeWindow);
     setFocusPolicy(Qt::StrongFocus);
     setAutoFillBackground(false);
-
-    // 预热：不等 showEvent，事件循环一空就初始化 Chromium 环境
-    QTimer::singleShot(0, this, [this]() {
-        if (!m_initializing && !m_ready)
-            initialize();
-    });
 }
 
 WebView::~WebView()
@@ -110,6 +106,20 @@ void WebView::showEvent(QShowEvent *event)
 
     if (!m_initializing)
         initialize();
+}
+
+void WebView::hideEvent(QHideEvent *event)
+{
+    // 原生子窗口不会跟着 Qt 控件一起淡出，这里显式把 WebView2 内容隐藏掉，
+    // 否则切到别的页面时会短暂露出上一帧的 Chromium 画面。
+    if (m_controller)
+        m_controller->put_IsVisible(FALSE);
+    if (m_webview) {
+        RECT empty{};
+        if (m_controller)
+            m_controller->put_Bounds(empty);
+    }
+    QWidget::hideEvent(event);
 }
 
 void WebView::initialize()

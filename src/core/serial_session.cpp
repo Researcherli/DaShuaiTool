@@ -83,11 +83,18 @@ bool SerialSession::open(const Config &config)
 
     auto *port = new QSerialPort(this);
     port->setPortName(config.portName);
-    port->setBaudRate(config.baudRate);
-    port->setDataBits(toDataBits(config.dataBits));
-    port->setStopBits(toStopBits(config.stopBits));
-    port->setParity(toParity(config.parity));
-    port->setFlowControl(toFlowControl(config.flowControl));
+    // 参数设置有失败可能（例如驱动不支持 1.5 停止位），必须逐个检查，
+    // 否则用户看到“已连接”但实际波特率/校验和界面对不上。
+    const bool configured = port->setBaudRate(config.baudRate)
+                            && port->setDataBits(toDataBits(config.dataBits))
+                            && port->setStopBits(toStopBits(config.stopBits))
+                            && port->setParity(toParity(config.parity))
+                            && port->setFlowControl(toFlowControl(config.flowControl));
+    if (!configured) {
+        emit errorOccurred(QStringLiteral("串口参数不被驱动支持：%1").arg(port->errorString()));
+        port->deleteLater();
+        return false;
+    }
 
     if (!port->open(QIODevice::ReadWrite)) {
         emit errorOccurred(QStringLiteral("打开 %1 失败：%2")
@@ -96,8 +103,10 @@ bool SerialSession::open(const Config &config)
         return false;
     }
 
-    port->setDataTerminalReady(config.dtr);
-    port->setRequestToSend(config.rts);
+    if (!port->setDataTerminalReady(config.dtr))
+        emit errorOccurred(QStringLiteral("设置 DTR 失败：%1").arg(port->errorString()));
+    if (!port->setRequestToSend(config.rts))
+        emit errorOccurred(QStringLiteral("设置 RTS 失败：%1").arg(port->errorString()));
 
     connect(port, &QSerialPort::readyRead, this, [this, port]() {
         const QByteArray data = port->readAll();
@@ -157,14 +166,38 @@ void SerialSession::write(const QByteArray &data)
         emit errorOccurred(QStringLiteral("串口未打开，无法发送"));
         return;
     }
+    if (data.isEmpty())
+        return;
 
     const qint64 written = m_port->write(data);
-    if (written < 0) {
+    if (written != data.size()) {
         emit errorOccurred(m_port->errorString());
         return;
     }
 
     emit dataSent(data);
+}
+
+bool SerialSession::setDtr(bool on)
+{
+    if (!m_port || !m_port->isOpen())
+        return false;
+    if (!m_port->setDataTerminalReady(on)) {
+        emit errorOccurred(QStringLiteral("设置 DTR 失败：%1").arg(m_port->errorString()));
+        return false;
+    }
+    return true;
+}
+
+bool SerialSession::setRts(bool on)
+{
+    if (!m_port || !m_port->isOpen())
+        return false;
+    if (!m_port->setRequestToSend(on)) {
+        emit errorOccurred(QStringLiteral("设置 RTS 失败：%1").arg(m_port->errorString()));
+        return false;
+    }
+    return true;
 }
 
 } // namespace dsto

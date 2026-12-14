@@ -60,11 +60,11 @@ MainWindow::MainWindow(QWidget *parent)
         setWindowIcon(icons::icon(QStringLiteral("logo"), Theme::instance().palette().accent, 64));
     });
 
-    // 主界面稳定后空闲预热各页面：Markdown 的 Chromium 初始化最慢，预热后首次切换接近秒开
+    // 主界面稳定后空闲预热各页面：串口页构建较重（含串口枚举），预热后首次切换不卡
     QTimer::singleShot(900, this, [this]() {
         if (!m_router)
             return;
-        m_router->preload(QStringLiteral("markdown"));
+        m_router->preload(QStringLiteral("serial"));
         m_router->preload(QStringLiteral("base-converter"));
         m_router->preload(QStringLiteral("system-info"));
     });
@@ -104,7 +104,6 @@ void MainWindow::setupUi()
     m_pages = new QStackedWidget(m_mainView);
     mainLayout->addWidget(m_pages, 1);
 
-    m_body->addWidget(m_mainView);
     m_body->addWidget(m_mainView);
 
     connect(m_titleBar, &TitleBar::minimizeRequested, this, &QWidget::showMinimized);

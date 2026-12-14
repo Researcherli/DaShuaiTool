@@ -120,6 +120,19 @@ void PillButton::paintEvent(QPaintEvent *)
     QPainterPath path;
     path.addRoundedRect(box, radius, radius);
 
+    // 禁用态：统一画成低对比度，避免“看起来能点其实点不动”
+    if (!isEnabled()) {
+        const QColor disabledFill = dark ? QColor(255, 255, 255, 14) : QColor(0x0C, 0x10, 0x1A, 10);
+        painter.fillPath(path, disabledFill);
+        painter.setPen(QPen(Theme::withAlpha(palette.border, 0.7), 1.0));
+        painter.drawPath(path);
+
+        painter.setFont(font());
+        painter.setPen(Theme::withAlpha(palette.textFaint, 0.8));
+        painter.drawText(rect(), Qt::AlignCenter, text());
+        return;
+    }
+
     QColor background = Qt::transparent;
     QColor border = Qt::transparent;
     QColor foreground = palette.text;
@@ -163,6 +176,20 @@ void PillButton::paintEvent(QPaintEvent *)
         foreground = kWhite;
         if (hover > 0.01) {
             painter.setPen(QPen(Theme::withAlpha(palette.danger, 0.35 * hover), 1.0));
+            painter.drawPath(path);
+        }
+        break;
+    }
+    case Variant::Success: {
+        const QColor from = Theme::blend(palette.success,
+                                         Theme::blend(palette.success, kWhite, 0.15), hover);
+        QLinearGradient gradient(box.topLeft(), box.bottomLeft());
+        gradient.setColorAt(0.0, Theme::blend(from, kWhite, 0.10));
+        gradient.setColorAt(1.0, from);
+        painter.fillPath(path, gradient);
+        foreground = kWhite;
+        if (hover > 0.01) {
+            painter.setPen(QPen(Theme::withAlpha(palette.success, 0.35 * hover), 1.0));
             painter.drawPath(path);
         }
         break;

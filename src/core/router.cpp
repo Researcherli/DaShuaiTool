@@ -86,6 +86,15 @@ bool Router::navigate(const QString &id, bool animated)
     m_currentId = id;
 
     if (animated) {
+        // 含原生子窗口（WebView2）或明确不需要淡入的页面：离屏合成会与原生窗口
+        // 的显隐不同步，出现空白帧 / 旧帧，这里直接跳过淡入。
+        const bool skipFade = page->property("dsto_noFade").toBool()
+                              || page->property("dsto_nativeChild").toBool();
+        if (skipFade)
+            animated = false;
+    }
+
+    if (animated) {
         auto *effect = new QGraphicsOpacityEffect(page);
         effect->setOpacity(0.0);
         page->setGraphicsEffect(effect);
@@ -102,6 +111,9 @@ bool Router::navigate(const QString &id, bool animated)
                 guard->setGraphicsEffect(nullptr);
             m_effect = nullptr;
             m_effectPage = nullptr;
+            // animation 是 DeleteWhenStopped，这里必须同步清空，否则下次
+            // cancelPendingAnimation() 会操作已释放的对象。
+            m_animation = nullptr;
         });
 
         m_effect = effect;

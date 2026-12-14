@@ -257,6 +257,9 @@ const QString kSample = QStringLiteral(
 MarkdownPage::MarkdownPage(QWidget *parent)
     : QWidget(parent)
 {
+    // 页面里嵌了 WebView2 原生子窗口，切页不做淡入（离屏合成会和原生窗口错位）
+    setProperty("dsto_nativeChild", true);
+
     build();
     refreshTheme();
     restoreSession();

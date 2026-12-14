@@ -24,6 +24,7 @@ protected:
 private:
     QVector<QVector<double>> m_series;
     int m_maxPoints = 1200;
+    int m_samples = 0;
 };
 
 } // namespace dsto

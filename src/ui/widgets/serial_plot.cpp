@@ -1,15 +1,35 @@
 #include "serial_plot.h"
 
+#include "app/theme.h"
+
 #include <QPainter>
 #include <QPainterPath>
+
+#include <cmath>
 
 namespace dsto {
 namespace {
 
 const QColor kColors[] = {QColor(0x0B, 0x84, 0xCC), QColor(0xC8, 0x2E, 0x39),
                           QColor(0x0B, 0x8A, 0x5F), QColor(0xB9, 0x66, 0x00),
-                          QColor(0x7A, 0x4F, 0xC7), QColor(0x0E, 0x9F, 0x9F)};
+                          QColor(0x7A, 0x4F, 0xC7), QColor(0x0E, 0x9F, 0x9F),
+                          QColor(0xB3, 0x2D, 0x7A), QColor(0x5A, 0x64, 0x00)};
 constexpr int kColorCount = int(sizeof(kColors) / sizeof(kColors[0]));
+
+/// 最多画 8 条曲线，避免一行几百个数把图挤爆
+constexpr int kMaxChannels = 8;
+
+QString formatTick(double value)
+{
+    const double magnitude = std::fabs(value);
+    if (magnitude >= 1000.0)
+        return QString::number(value, 'g', 5);
+    if (magnitude >= 1.0)
+        return QString::number(value, 'f', 2);
+    if (magnitude == 0.0)
+        return QStringLiteral("0");
+    return QString::number(value, 'g', 3);
+}
 
 } // namespace
 
@@ -22,30 +42,23 @@ SerialPlot::SerialPlot(QWidget *parent)
 void SerialPlot::setMaxPoints(int points)
 {
     m_maxPoints = qMax(10, points);
+    for (QVector<double> &series : m_series) {
+        if (series.size() > m_maxPoints)
+            series.remove(0, series.size() - m_maxPoints);
+    }
+    update();
 }
 
 void SerialPlot::clear()
 {
     m_series.clear();
+    m_samples = 0;
     update();
 }
 
 void SerialPlot::appendValues(const QVector<double> &values)
 {
-    if (values.isEmpty())
-        return;
-
-    if (m_series.size() < values.size())
-        m_series.resize(values.size());
-
-    for (int i = 0; i < values.size(); ++i) {
-        QVector<double> &series = m_series[i];
-        series.append(values.at(i));
-        if (series.size() > m_maxPoints)
-            series.remove(0, series.size() - m_maxPoints);
-    }
-
-    update();
+    appendValuesBatch({values});
 }
 
 void SerialPlot::appendValuesBatch(const QVector<QVector<double>> &rows)
@@ -53,17 +66,24 @@ void SerialPlot::appendValuesBatch(const QVector<QVector<double>> &rows)
     if (rows.isEmpty())
         return;
 
-    for (const QVector<double> &values : rows) {
+    foreach (const QVector<double> &values, rows) {
         if (values.isEmpty())
             continue;
-        if (m_series.size() < values.size())
-            m_series.resize(values.size());
-        for (int i = 0; i < values.size(); ++i) {
+
+        const int channels = qMin(values.size(), kMaxChannels);
+        if (m_series.size() < channels)
+            m_series.resize(channels);
+
+        for (int i = 0; i < channels; ++i) {
+            const double value = values.at(i);
+            if (!std::isfinite(value))
+                continue;
             QVector<double> &series = m_series[i];
-            series.append(values.at(i));
+            series.append(value);
             if (series.size() > m_maxPoints)
                 series.remove(0, series.size() - m_maxPoints);
         }
+        ++m_samples;
     }
 
     update();
@@ -73,16 +93,20 @@ void SerialPlot::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.fillRect(rect(), Qt::white);
 
-    const QRectF area = QRectF(rect()).adjusted(42, 16, -16, -26);
+    const QRectF area = QRectF(rect()).adjusted(54, 16, -14, -30);
 
     bool hasData = false;
     double minValue = 0.0;
     double maxValue = 1.0;
     bool first = true;
+    int points = 0;
 
     for (const QVector<double> &series : m_series) {
         for (double value : series) {
+            if (!std::isfinite(value))
+                continue;
             if (first) {
                 minValue = maxValue = value;
                 first = false;
@@ -92,6 +116,7 @@ void SerialPlot::paintEvent(QPaintEvent *)
             }
             hasData = true;
         }
+        points = qMax(points, series.size());
     }
 
     if (!hasData) {
@@ -101,65 +126,120 @@ void SerialPlot::paintEvent(QPaintEvent *)
         return;
     }
 
-    if (qFuzzyCompare(minValue, maxValue)) {
+    double span = maxValue - minValue;
+    if (span <= 1e-9) {
         minValue -= 1.0;
         maxValue += 1.0;
+        span = maxValue - minValue;
     } else {
-        const double padding = (maxValue - minValue) * 0.08;
+        const double padding = span * 0.08;
         minValue -= padding;
         maxValue += padding;
+        span = maxValue - minValue;
     }
 
-    // 网格
-    painter.setPen(QPen(QColor(0, 0, 0, 16), 1.0));
+    const QFont tickFont = uiFont(10);
+    painter.setFont(tickFont);
+    const QFontMetrics metrics(tickFont);
+
+    // 网格 + Y 轴刻度值
     for (int i = 0; i <= 4; ++i) {
-        const double y = area.top() + area.height() * i / 4.0;
+        const double ratio = i / 4.0;
+        const double y = area.top() + area.height() * ratio;
+        painter.setPen(QPen(QColor(0, 0, 0, 16), 1.0));
         painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
+
+        const double value = maxValue - span * ratio;
+        painter.setPen(QColor(0x8A, 0x8D, 0x92));
+        const QRectF labelRect(0, y - metrics.height() / 2.0, area.left() - 6,
+                               metrics.height());
+        painter.drawText(labelRect, Qt::AlignRight | Qt::AlignVCenter, formatTick(value));
     }
 
-    // 曲线：按像素宽度降采样，数据再多绘制点数也不超过窗口宽度
+    // X 轴：样本序号
+    painter.setPen(QColor(0x8A, 0x8D, 0x92));
+    painter.drawText(QRectF(area.left(), area.bottom() + 6, area.width(), 18),
+                     Qt::AlignLeft | Qt::AlignVCenter,
+                     QStringLiteral("第 1 点"));
+    painter.drawText(QRectF(area.left(), area.bottom() + 6, area.width(), 18),
+                     Qt::AlignRight | Qt::AlignVCenter,
+                     QStringLiteral("第 %1 点").arg(points));
+
+    // 曲线：按像素桶做 min/max 聚合，保尖峰又不超绘制预算
     const int pixelWidth = qMax(1, int(area.width()));
     for (int s = 0; s < m_series.size(); ++s) {
         const QVector<double> &series = m_series.at(s);
-        if (series.size() < 2)
+        if (series.isEmpty())
             continue;
-
-        const int step = qMax(1, series.size() / pixelWidth);
-        QPainterPath path;
-        for (int i = 0; i < series.size(); i += step) {
-            const double x = area.left() + area.width() * i / double(series.size() - 1);
-            const double normalized = (series.at(i) - minValue) / (maxValue - minValue);
-            const double y = area.bottom() - normalized * area.height();
-            if (path.elementCount() == 0)
-                path.moveTo(x, y);
-            else
-                path.lineTo(x, y);
+        if (series.size() < 2) {
+            const double normalized = (series.first() - minValue) / span;
+            const QPointF point(area.left(), area.bottom() - normalized * area.height());
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(kColors[s % kColorCount]);
+            painter.drawEllipse(point, 2.5, 2.5);
+            painter.setBrush(Qt::NoBrush);
+            continue;
         }
 
-        const int last = series.size() - 1;
-        const double lastX = area.left() + area.width() * last / double(series.size() - 1);
-        const double lastY = area.bottom()
-                           - (series.at(last) - minValue) / (maxValue - minValue) * area.height();
-        path.lineTo(lastX, lastY);
+        const double perPoint = area.width() / double(series.size() - 1);
+        QPainterPath path;
+        bool started = false;
 
-        QColor color = kColors[s % kColorCount];
-        painter.setPen(QPen(color, 1.6));
+        if (series.size() <= pixelWidth * 2) {
+            for (int i = 0; i < series.size(); ++i) {
+                const double x = area.left() + perPoint * i;
+                const double y = area.bottom()
+                                 - (series.at(i) - minValue) / span * area.height();
+                if (!started) {
+                    path.moveTo(x, y);
+                    started = true;
+                } else {
+                    path.lineTo(x, y);
+                }
+            }
+        } else {
+            const int bucket = qMax(1, series.size() / pixelWidth);
+            for (int start = 0; start < series.size(); start += bucket) {
+                const int end = qMin(series.size(), start + bucket);
+                double low = series.at(start);
+                double high = low;
+                for (int i = start + 1; i < end; ++i) {
+                    low = qMin(low, series.at(i));
+                    high = qMax(high, series.at(i));
+                }
+                const double x = area.left() + perPoint * (start + (end - start - 1) / 2.0);
+                const double yLow = area.bottom() - (low - minValue) / span * area.height();
+                const double yHigh = area.bottom() - (high - minValue) / span * area.height();
+                if (!started) {
+                    path.moveTo(x, yLow);
+                    started = true;
+                } else {
+                    path.lineTo(x, yLow);
+                }
+                if (high != low)
+                    path.lineTo(x, yHigh);
+            }
+        }
+
+        painter.setPen(QPen(kColors[s % kColorCount], 1.6));
         painter.drawPath(path);
     }
 
-    // 图例
+    // 图例：通道号 + 最新值
     painter.setPen(Qt::NoPen);
     int legendX = int(area.left()) + 4;
     for (int s = 0; s < m_series.size(); ++s) {
-        if (m_series.at(s).isEmpty())
+        const QVector<double> &series = m_series.at(s);
+        if (series.isEmpty())
             continue;
-        QColor color = kColors[s % kColorCount];
+        const QColor color = kColors[s % kColorCount];
         painter.setBrush(color);
         painter.drawRoundedRect(QRectF(legendX, 4, 10, 10), 2, 2);
         painter.setPen(QColor(0x4A, 0x4D, 0x52));
-        painter.drawText(QPointF(legendX + 14, 13), QStringLiteral("CH%1").arg(s + 1));
+        const QString text = QStringLiteral("CH%1 %2").arg(s + 1).arg(formatTick(series.last()));
+        painter.drawText(QPointF(legendX + 14, 13), text);
         painter.setPen(Qt::NoPen);
-        legendX += 52;
+        legendX += 18 + metrics.horizontalAdvance(text);
     }
 }
 

@@ -19,7 +19,8 @@ public:
         Ghost,   ///< 透明，悬停出底色
         Soft,    ///< 浅底色
         Outline, ///< 仅描边
-        Danger   ///< 危险操作实心（关闭串口等）
+        Danger,  ///< 危险操作实心（未连接等）
+        Success  ///< 成功/已连接实心（已打开串口后的按钮）
     };
 
     explicit PillButton(const QString &text, const QString &iconName = QString(),

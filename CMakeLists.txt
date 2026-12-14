@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(DaSTo VERSION 0.1.14 LANGUAGES CXX)
+project(DaSTo VERSION 0.1.15 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -71,6 +71,8 @@ set(DSTO_SOURCES
     src/ui/widgets/thin_progress_bar.cpp
     src/ui/widgets/serial_plot.h
     src/ui/widgets/serial_plot.cpp
+    src/ui/widgets/serial_highlight.h
+    src/ui/widgets/serial_highlight.cpp
 
     src/pages/home_page.h
     src/pages/home_page.cpp

@@ -34,6 +34,10 @@ public:
     QString errorString() const;
     void write(const QByteArray &data);
 
+    /// 运行时切换控制线，失败返回 false 并给出 errorOccurred
+    bool setDtr(bool on);
+    bool setRts(bool on);
+
 signals:
     void opened();
     void closed();
