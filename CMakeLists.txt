@@ -1,11 +1,11 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(DaSTo VERSION 0.1.11 LANGUAGES CXX)
+project(DaSTo VERSION 0.1.12 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Svg Network)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Svg Network SerialPort)
 
 qt_standard_project_setup()
 
@@ -30,6 +30,8 @@ set(DSTO_SOURCES
     src/core/system_info.cpp
     src/core/update_service.h
     src/core/update_service.cpp
+    src/core/serial_session.h
+    src/core/serial_session.cpp
 
     src/platform/window_chrome.h
     src/platform/window_chrome.cpp
@@ -67,6 +69,8 @@ set(DSTO_SOURCES
     src/ui/widgets/arc_progress.cpp
     src/ui/widgets/thin_progress_bar.h
     src/ui/widgets/thin_progress_bar.cpp
+    src/ui/widgets/serial_plot.h
+    src/ui/widgets/serial_plot.cpp
 
     src/pages/home_page.h
     src/pages/home_page.cpp
@@ -80,6 +84,8 @@ set(DSTO_SOURCES
     src/pages/base_converter_page.cpp
     src/pages/markdown_page.h
     src/pages/markdown_page.cpp
+    src/pages/serial_page.h
+    src/pages/serial_page.cpp
 
     src/modules/system_info_module.h
     src/modules/system_info_module.cpp
@@ -87,6 +93,8 @@ set(DSTO_SOURCES
     src/modules/base_converter_module.cpp
     src/modules/markdown_module.h
     src/modules/markdown_module.cpp
+    src/modules/serial_module.h
+    src/modules/serial_module.cpp
 )
 
 # Windows 可执行文件图标（资源管理器与桌面快捷方式都会用它）
@@ -111,6 +119,7 @@ target_link_libraries(DaSTo
         Qt6::Widgets
         Qt6::Svg
         Qt6::Network
+        Qt6::SerialPort
 )
 
 if(WIN32)
