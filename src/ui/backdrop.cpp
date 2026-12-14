@@ -78,6 +78,14 @@ void Backdrop::rebuildCache()
         painter.setClipPath(clip);
     }
 
+    if (!dark) {
+        // 浅色主题：中性灰白底，让白卡片浮起来
+        painter.fillRect(QRectF(0, 0, w, h), QColor(0xF7, 0xF7, 0xF9));
+        m_cacheSize = size();
+        m_cacheValid = true;
+        return;
+    }
+
     // 1. 底色：斜向渐变，避免大面积死板的纯色
     QLinearGradient base(0.0, 0.0, w * 0.55, h);
     base.setColorAt(0.0, palette.window);
@@ -106,8 +114,8 @@ void Backdrop::rebuildCache()
         painter.fillRect(QRectF(0, 0, w, h), vignette);
     } else {
         QRadialGradient vignette(QPointF(w * 0.5, h * 0.45), qMax(w, h) * 0.8);
-        vignette.setColorAt(0.6, Qt::transparent);
-        vignette.setColorAt(1.0, QColor(120, 150, 190, 26));
+        vignette.setColorAt(0.72, Qt::transparent);
+        vignette.setColorAt(1.0, QColor(15, 20, 28, 12));
         painter.fillRect(QRectF(0, 0, w, h), vignette);
     }
 

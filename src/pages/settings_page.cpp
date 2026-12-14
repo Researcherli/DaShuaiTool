@@ -3,6 +3,7 @@
 #include "app/icons.h"
 #include "app/theme.h"
 #include "core/update_service.h"
+#include "platform/file_association.h"
 #include "ui/sidebar.h"
 #include "ui/widgets/glass_card.h"
 #include "ui/widgets/pill_button.h"
@@ -337,7 +338,39 @@ QWidget *SettingsPage::buildAppearance()
     previewCard->body()->addWidget(m_previewBody);
 
     layout->addWidget(previewCard);
+
+    // Markdown 默认打开方式
+    auto *mdCard = new GlassCard(content);
+    mdCard->setRadius(20);
+    mdCard->setContentMargins(QMargins(22, 18, 22, 20));
+    mdCard->setSpacing(8);
+    mdCard->body()->addWidget(
+        makeLabel(QStringLiteral("Markdown"), 15, QFont::Bold, Role::Text, mdCard));
+    mdCard->body()->addWidget(makeLabel(
+        QStringLiteral("把 DaSTo 登记为 .md / .markdown 的打开程序，双击文件直接进入 Markdown 子界面。"),
+        12, QFont::Normal, Role::Muted, mdCard));
+
+    auto *assocRow = new QHBoxLayout;
+    assocRow->setContentsMargins(0, 4, 0, 0);
+    assocRow->setSpacing(12);
+    assocRow->addStretch(1);
+    m_defaultAppButton = new PillButton(QStringLiteral("设为默认"), QStringLiteral("file-text"), mdCard);
+    m_defaultAppButton->setPill(false);
+    m_defaultAppButton->setTextPixelSize(12);
+    connect(m_defaultAppButton, &QAbstractButton::clicked, this, [this]() {
+        if (md_assoc::isRegistered())
+            md_assoc::unregister();
+        else
+            md_assoc::registerAsDefault();
+        refreshDefaultAppButton();
+    });
+    assocRow->addWidget(m_defaultAppButton);
+    mdCard->body()->addLayout(assocRow);
+
+    layout->addWidget(mdCard);
     layout->addStretch(1);
+
+    refreshDefaultAppButton();
 
     return page;
 }
@@ -529,6 +562,17 @@ void SettingsPage::selectSection(Section section)
 
     for (int i = 0; i < m_navItems.size(); ++i)
         m_navItems[i]->setActive(i == int(section));
+}
+
+void SettingsPage::refreshDefaultAppButton()
+{
+    if (!m_defaultAppButton)
+        return;
+
+    if (md_assoc::isRegistered())
+        m_defaultAppButton->setText(QStringLiteral("已设为默认 · 点击取消"));
+    else
+        m_defaultAppButton->setText(QStringLiteral("设为默认"));
 }
 
 QLabel *SettingsPage::makeLabel(const QString &text, int pixelSize, QFont::Weight weight, Role role,

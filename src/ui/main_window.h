@@ -26,6 +26,9 @@ public:
     /// 切换到指定页面（id 为 home 或任一已注册模块）
     void showPage(const QString &id);
 
+    /// 打开外部 Markdown 文件或文件夹（文件关联 / 命令行）
+    void openMarkdownPath(const QString &path);
+
 protected:
     void showEvent(QShowEvent *event) override;
     void changeEvent(QEvent *event) override;

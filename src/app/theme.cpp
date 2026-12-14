@@ -139,28 +139,29 @@ void Theme::rebuildPalette(bool dark)
         p.danger = QColor(0xFF, 0x6B, 0x6B);
         p.shadow = withAlpha(QColor(0, 0, 0), 0.55);
     } else {
-        p.window = QColor(0xF7, 0xFA, 0xFF);
-        p.windowAlt = QColor(0xEC, 0xF4, 0xFF);
-        p.surface = withAlpha(kWhite, 0.80);
-        p.surfaceRaised = withAlpha(kWhite, 0.96);
-        p.surfaceSunken = withAlpha(kInk, 0.045);
-        p.border = withAlpha(kInk, 0.075);
-        p.borderStrong = withAlpha(kInk, 0.14);
-        p.text = QColor(0x0F, 0x1A, 0x2E);
-        p.textMuted = QColor(0x3E, 0x4D, 0x63);
-        p.textFaint = QColor(0x63, 0x72, 0x87);
-        p.accent = QColor(0x0E, 0xA5, 0xE9);
-        p.accentHover = QColor(0x38, 0xBD, 0xF8);
-        p.accentPressed = QColor(0x02, 0x84, 0xC7);
-        p.accentSoft = withAlpha(p.accent, 0.12);
+        // 浅色：中性灰底 + 纯白卡片，层次靠底色与低反差边框，不再铺蓝色渐变
+        p.window = QColor(0xFF, 0xFF, 0xFF);
+        p.windowAlt = QColor(0xF7, 0xF7, 0xF9);
+        p.surface = kWhite;
+        p.surfaceRaised = kWhite;
+        p.surfaceSunken = QColor(0xF2, 0xF2, 0xF5);
+        p.border = QColor(0xE8, 0xE8, 0xEC);
+        p.borderStrong = QColor(0xD6, 0xD6, 0xDD);
+        p.text = QColor(0x17, 0x18, 0x1A);
+        p.textMuted = QColor(0x4A, 0x4D, 0x52);
+        p.textFaint = QColor(0x6E, 0x71, 0x76);
+        p.accent = QColor(0x0B, 0x84, 0xCC);
+        p.accentHover = QColor(0x0E, 0xA5, 0xE9);
+        p.accentPressed = QColor(0x08, 0x6A, 0xA6);
+        p.accentSoft = withAlpha(p.accent, 0.10);
         p.onAccent = kWhite;
-        p.glowA = withAlpha(QColor(0x38, 0xBD, 0xF8), 0.17);
-        p.glowB = withAlpha(QColor(0x7D, 0xD3, 0xFC), 0.13);
-        p.glowC = withAlpha(QColor(0x93, 0xC5, 0xFD), 0.15);
-        p.success = QColor(0x0E, 0x9F, 0x6E);
-        p.warning = QColor(0xD9, 0x7A, 0x00);
-        p.danger = QColor(0xE1, 0x3D, 0x48);
-        p.shadow = withAlpha(QColor(0x64, 0x74, 0x8B), 0.20);
+        p.glowA = QColor(0, 0, 0, 0);
+        p.glowB = QColor(0, 0, 0, 0);
+        p.glowC = QColor(0, 0, 0, 0);
+        p.success = QColor(0x0B, 0x8A, 0x5F);
+        p.warning = QColor(0xB9, 0x66, 0x00);
+        p.danger = QColor(0xC8, 0x2E, 0x39);
+        p.shadow = withAlpha(QColor(0x1A, 0x22, 0x2E), 0.14);
     }
 
     m_palette = p;

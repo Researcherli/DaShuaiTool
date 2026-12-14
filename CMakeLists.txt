@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(DaSTo VERSION 0.1.9 LANGUAGES CXX)
+project(DaSTo VERSION 0.1.10 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,6 +33,8 @@ set(DSTO_SOURCES
 
     src/platform/window_chrome.h
     src/platform/window_chrome.cpp
+    src/platform/file_association.h
+    src/platform/file_association.cpp
 
     src/ui/backdrop.h
     src/ui/backdrop.cpp
@@ -113,7 +115,7 @@ target_link_libraries(DaSTo
 
 if(WIN32)
     # DWM 圆角与深色边框
-    target_link_libraries(DaSTo PRIVATE dwmapi)
+    target_link_libraries(DaSTo PRIVATE dwmapi shell32)
 
     # Edge WebView2：Markdown 预览用 Chromium 渲染
     target_include_directories(DaSTo PRIVATE third_party/webview2/include)

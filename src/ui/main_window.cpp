@@ -7,6 +7,7 @@
 #include "core/router.h"
 #include "core/settings_store.h"
 #include "pages/home_page.h"
+#include "pages/markdown_page.h"
 #include "pages/placeholder_page.h"
 #include "pages/settings_page.h"
 #include "platform/window_chrome.h"
@@ -18,6 +19,7 @@
 #include <QTimer>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QTextStream>
 #include <QCloseEvent>
 #include <QHBoxLayout>
@@ -114,6 +116,11 @@ void MainWindow::setupUi()
     });
     connect(m_titleBar, &TitleBar::closeRequested, this, &QWidget::close);
     connect(m_titleBar, &TitleBar::backRequested, this, [this]() {
+        // Markdown 是独立子界面，返回直接回主界面
+        if (m_currentId == QStringLiteral("markdown")) {
+            navigateToInternal(QStringLiteral("home"), true);
+            return;
+        }
         const QString target = m_lastPage.isEmpty() ? QStringLiteral("home") : m_lastPage;
         navigateToInternal(target, true);
     });
@@ -170,6 +177,24 @@ void MainWindow::showPage(const QString &id)
     navigateTo(id);
 }
 
+void MainWindow::openMarkdownPath(const QString &path)
+{
+    const QFileInfo info(path);
+    if (!info.exists())
+        return;
+
+    navigateTo(QStringLiteral("markdown"));
+
+    auto *page = m_pages ? m_pages->findChild<MarkdownPage *>() : nullptr;
+    if (!page)
+        return;
+
+    if (info.isDir())
+        page->openFolder(info.absoluteFilePath());
+    else
+        page->openFile(info.absoluteFilePath());
+}
+
 void MainWindow::navigateTo(const QString &id)
 {
     navigateToInternal(id, true);
@@ -186,7 +211,12 @@ void MainWindow::navigateToInternal(const QString &id, bool animated)
         return;
 
     m_body->setCurrentWidget(m_mainView);
-    m_titleBar->setBackVisible(false);
+
+    // Markdown 使用独立子界面：隐藏全局侧边栏，左侧换成页面内的文件树
+    const bool markdown = (id == QStringLiteral("markdown"));
+    if (m_sidebar)
+        m_sidebar->setVisible(!markdown);
+    m_titleBar->setBackVisible(markdown);
 
     if (m_currentId == id && m_router->currentId() == id)
         return;

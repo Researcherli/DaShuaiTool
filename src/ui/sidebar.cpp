@@ -332,7 +332,7 @@ void Sidebar::paintEvent(QPaintEvent *)
     }
 
     const QColor base = dark ? Theme::withAlpha(QColor(0, 0, 0), 0.18)
-                             : Theme::withAlpha(kWhite, 0.42);
+                             : QColor(0xF2, 0xF2, 0xF5);
     painter.fillRect(rect(), base);
 
     // 右侧用极淡的渐变收边，替代生硬的 1px 分隔线

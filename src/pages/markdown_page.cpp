@@ -1,23 +1,32 @@
 #include "markdown_page.h"
 
+#include "app/icons.h"
 #include "app/theme.h"
+#include "core/settings_store.h"
 #include "ui/widgets/glass_card.h"
+#include "ui/widgets/icon_button.h"
 #include "ui/widgets/pill_button.h"
 #include "ui/widgets/webview.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
+#include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QStackedWidget>
 #include <QTextStream>
 #include <QTimer>
+#include <QTreeWidget>
+#include <QTreeWidgetItem>
+#include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 
 namespace dsto {
@@ -250,74 +259,100 @@ MarkdownPage::MarkdownPage(QWidget *parent)
 {
     build();
     refreshTheme();
-
-    if (m_editor)
-        m_editor->setPlainText(kSample);
-
-    render();
+    restoreSession();
 
     // 调试参数：--preview 启动时直接显示预览，--file=<路径> 载入指定 Markdown
     const QStringList arguments = QCoreApplication::arguments();
+    bool openedFromArgs = false;
     for (const QString &argument : arguments) {
         if (argument.startsWith(QStringLiteral("--file="))) {
-            QFile file(argument.mid(7));
-            if (file.open(QIODevice::ReadOnly))
-                m_editor->setPlainText(QString::fromUtf8(file.readAll()));
+            loadFile(argument.mid(7), false);
+            openedFromArgs = true;
         }
     }
-    if (arguments.contains(QStringLiteral("--preview")))
+
+    // 默认停在起始页：最近打开 / 快速打开，不直接把编辑器怼到脸上
+    if (openedFromArgs)
+        showEditor();
+    else
+        showStart();
+
+    if (arguments.contains(QStringLiteral("--preview"))) {
+        showEditor();
         toggleView();
+    }
 
     connect(&Theme::instance(), &Theme::changed, this, &MarkdownPage::refreshTheme);
+}
+
+MarkdownPage::~MarkdownPage()
+{
+    saveSession();
 }
 
 void MarkdownPage::build()
 {
     const Metrics &metrics = Theme::instance().metrics();
 
-    auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(metrics.pagePadding, 14, metrics.pagePadding, 24);
-    root->setSpacing(12);
+    auto *root = new QHBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+
+    // 左侧文件树：进入 Markdown 子界面后替代全局侧边栏
+    root->addWidget(buildExplorer());
+    m_explorer->hide();
+
+    // 起始页（最近打开 / 快速打开）与编辑器共用一个栈
+    m_mode = new QStackedWidget(this);
+    root->addWidget(m_mode, 1);
+
+    m_startPage = buildStart();
+    m_mode->addWidget(m_startPage);
+
+    m_editorPage = new QWidget(this);
+    auto *contentLayout = new QVBoxLayout(m_editorPage);
+    contentLayout->setContentsMargins(metrics.pagePadding, 14, metrics.pagePadding, 24);
+    contentLayout->setSpacing(12);
 
     // 工具栏：左侧切换按钮与状态，右侧操作
     auto *toolbar = new QHBoxLayout;
     toolbar->setContentsMargins(4, 0, 4, 0);
     toolbar->setSpacing(10);
 
-    m_toggle = new PillButton(QStringLiteral("预览"), QString(), this);
+    m_toggle = new PillButton(QStringLiteral("预览"), QString(), m_editorPage);
     m_toggle->setPill(false);
     m_toggle->setTextPixelSize(12);
     m_toggle->setMinimumWidth(88);
     connect(m_toggle, &QAbstractButton::clicked, this, &MarkdownPage::toggleView);
     toolbar->addWidget(m_toggle);
 
-    m_viewLabel = new QLabel(QStringLiteral("正在编辑"), this);
+    m_viewLabel = new QLabel(QStringLiteral("正在编辑"), m_editorPage);
     m_viewLabel->setFont(uiFont(11));
     m_viewLabel->setObjectName(QStringLiteral("viewLabel"));
     toolbar->addWidget(m_viewLabel);
 
     toolbar->addStretch(1);
 
-    m_stats = new QLabel(this);
+    m_stats = new QLabel(m_editorPage);
     m_stats->setFont(uiFont(11));
     toolbar->addWidget(m_stats);
 
-    auto *copyButton = new PillButton(QStringLiteral("复制 HTML"), QStringLiteral("copy"), this);
+    auto *copyButton = new PillButton(QStringLiteral("复制 HTML"), QStringLiteral("copy"), m_editorPage);
     copyButton->setPill(false);
     copyButton->setTextPixelSize(12);
     connect(copyButton, &QAbstractButton::clicked, this, &MarkdownPage::copyHtml);
     toolbar->addWidget(copyButton);
 
-    auto *exportButton = new PillButton(QStringLiteral("导出 HTML"), QStringLiteral("download"), this);
+    auto *exportButton = new PillButton(QStringLiteral("导出 HTML"), QStringLiteral("download"), m_editorPage);
     exportButton->setVariant(PillButton::Variant::Primary);
     exportButton->setTextPixelSize(12);
     connect(exportButton, &QAbstractButton::clicked, this, &MarkdownPage::exportHtml);
     toolbar->addWidget(exportButton);
 
-    root->addLayout(toolbar);
+    contentLayout->addLayout(toolbar);
 
     // 单一视图：编辑与预览共用这块区域
-    auto *card = new GlassCard(this);
+    auto *card = new GlassCard(m_editorPage);
     card->setRadius(20);
     card->setContentMargins(QMargins(24, 18, 24, 18));
     card->setSpacing(0);
@@ -335,7 +370,10 @@ void MarkdownPage::build()
     m_stack->addWidget(m_preview);
 
     card->body()->addWidget(m_stack, 1);
-    root->addWidget(card, 1);
+    contentLayout->addWidget(card, 1);
+
+    m_mode->addWidget(m_editorPage);
+    m_mode->setCurrentWidget(m_startPage);
 
     connect(m_editor, &QPlainTextEdit::textChanged, this, &MarkdownPage::scheduleRender);
 }
@@ -415,7 +453,7 @@ QString MarkdownPage::buildStyleSheet() const
 html, body { margin: 0; padding: 0; background: @BG@; }
 body {
     color: @TEXT@;
-    font-family: "JetBrains Mono", "Sarasa Mono SC", "Cascadia Mono", Consolas, monospace;
+    font-family: "JetBrains Mono", "LXGW WenKai GB", "LXGW WenKai", "Microsoft YaHei", "Sarasa Mono SC", "Cascadia Mono", Consolas, monospace;
     font-size: 14px;
     line-height: 1.85;
     overflow-x: hidden;
@@ -437,7 +475,7 @@ p { margin: 11px 0; }
 a { color: @LINK@; text-decoration: none; }
 strong { font-weight: 700; }
 code {
-    font-family: "JetBrains Mono", "Sarasa Mono SC", "Cascadia Mono", Consolas, monospace;
+    font-family: "JetBrains Mono", "LXGW WenKai GB", "LXGW WenKai", "Microsoft YaHei", "Sarasa Mono SC", "Cascadia Mono", Consolas, monospace;
     background: @CODEBG@;
     color: @TEXT@;
     padding: 1px 6px;
@@ -453,7 +491,7 @@ pre {
     line-height: 1.6;
 }
 pre code { background: none; color: @TEXT@; padding: 0; font-size: 13px;
-    font-family: "JetBrains Mono", "Sarasa Mono SC", "Cascadia Mono", Consolas, monospace; }
+    font-family: "JetBrains Mono", "LXGW WenKai GB", "LXGW WenKai", "Microsoft YaHei", "Sarasa Mono SC", "Cascadia Mono", Consolas, monospace; }
 blockquote {
     border-left: 3px solid @QUOTEBAR@;
     color: @MUTED@;
@@ -513,8 +551,14 @@ void MarkdownPage::refreshTheme()
 
     applyColor(m_stats, palette.textFaint);
     applyColor(m_viewLabel, palette.textMuted);
+    applyColor(m_startTitle, palette.text);
+    applyColor(m_startSubtitle, palette.textMuted);
+    applyColor(m_recentTitle, palette.textMuted);
+    applyColor(m_recentEmpty, palette.textFaint);
 
     applyEditorStyle();
+    refreshExplorerStyle();
+    refreshTree();
 
     render();
 }
@@ -566,4 +610,519 @@ void MarkdownPage::copyHtml()
     QGuiApplication::clipboard()->setText(buildPage(markdownToHtml(m_editor->toPlainText())));
 }
 
+
+QWidget *MarkdownPage::buildExplorer()
+{
+    auto *panel = new QWidget(this);
+    panel->setObjectName(QStringLiteral("mdExplorer"));
+    panel->setFixedWidth(238);
+
+    auto *layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(16, 16, 10, 16);
+    layout->setSpacing(8);
+
+    auto *header = new QHBoxLayout;
+    header->setContentsMargins(0, 0, 0, 0);
+    header->setSpacing(4);
+
+    m_explorerTitle = new QLabel(QStringLiteral("文件"), panel);
+    m_explorerTitle->setFont(uiFont(11, QFont::DemiBold));
+    header->addWidget(m_explorerTitle);
+    header->addStretch(1);
+
+    m_openFolderButton = new IconButton(QStringLiteral("folder"), 28, 15, panel);
+    m_openFolderButton->setToolTip(QStringLiteral("打开文件夹"));
+    connect(m_openFolderButton, &QAbstractButton::clicked, this, &MarkdownPage::chooseFolder);
+    header->addWidget(m_openFolderButton);
+
+    m_openFileButton = new IconButton(QStringLiteral("file-text"), 28, 15, panel);
+    m_openFileButton->setToolTip(QStringLiteral("打开文件"));
+    connect(m_openFileButton, &QAbstractButton::clicked, this, &MarkdownPage::chooseFile);
+    header->addWidget(m_openFileButton);
+
+    layout->addLayout(header);
+
+    m_folderLabel = new QLabel(panel);
+    m_folderLabel->setFont(uiFont(10));
+    layout->addWidget(m_folderLabel);
+
+    m_tree = new QTreeWidget(panel);
+    m_tree->setHeaderHidden(true);
+    m_tree->setRootIsDecorated(true);
+    m_tree->setIndentation(12);
+    m_tree->setUniformRowHeights(true);
+    m_tree->setFrameShape(QFrame::NoFrame);
+    m_tree->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_tree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_tree->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_tree->setAnimated(true);
+    m_tree->setFocusPolicy(Qt::NoFocus);
+    layout->addWidget(m_tree, 1);
+
+    m_emptyHint = new QLabel(panel);
+    m_emptyHint->setFont(uiFont(11));
+    m_emptyHint->setWordWrap(true);
+    m_emptyHint->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    layout->addWidget(m_emptyHint, 1);
+
+    connect(m_tree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item, int) {
+        if (item->data(0, Qt::UserRole + 1).toBool()) {
+            item->setExpanded(!item->isExpanded());
+            return;
+        }
+        const QString path = item->data(0, Qt::UserRole).toString();
+        if (!path.isEmpty())
+            loadFile(path);
+    });
+
+    m_explorer = panel;
+    return panel;
+}
+
+void MarkdownPage::refreshTree()
+{
+    if (!m_tree)
+        return;
+
+    m_tree->clear();
+    m_folderLabel->clear();
+
+    if (m_folder.isEmpty()) {
+        m_tree->hide();
+        m_emptyHint->show();
+        m_emptyHint->setText(QStringLiteral("打开一个文件夹，这里会列出其中的 Markdown 文件。"));
+        return;
+    }
+
+    addTreeDirectory(nullptr, QDir(m_folder));
+    m_tree->expandAll();
+    m_folderLabel->setText(QDir(m_folder).dirName());
+
+    if (m_tree->topLevelItemCount() == 0) {
+        m_tree->hide();
+        m_emptyHint->show();
+        m_emptyHint->setText(QStringLiteral("这个文件夹里没有 Markdown 文件。"));
+        return;
+    }
+
+    m_emptyHint->hide();
+    m_tree->show();
+    selectTreeFile();
+}
+
+void MarkdownPage::addTreeDirectory(QTreeWidgetItem *parent, const QDir &dir)
+{
+    const QColor iconColor = Theme::instance().palette().textFaint;
+    const QFileInfoList entries = dir.entryInfoList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot,
+                                                    QDir::DirsFirst | QDir::Name);
+
+    for (const QFileInfo &info : entries) {
+        if (info.isDir()) {
+            if (info.fileName().startsWith(QLatin1Char('.')))
+                continue;
+
+            auto *node = new QTreeWidgetItem;
+            node->setText(0, info.fileName());
+            node->setIcon(0, icons::icon(QStringLiteral("folder"), iconColor, 15));
+            node->setData(0, Qt::UserRole, info.absoluteFilePath());
+            node->setData(0, Qt::UserRole + 1, true);
+
+            addTreeDirectory(node, QDir(info.absoluteFilePath()));
+
+            if (node->childCount() == 0) {
+                delete node;
+                continue;
+            }
+
+            if (parent)
+                parent->addChild(node);
+            else
+                m_tree->addTopLevelItem(node);
+            continue;
+        }
+
+        const QString suffix = info.suffix().toLower();
+        if (suffix != QStringLiteral("md") && suffix != QStringLiteral("markdown"))
+            continue;
+
+        auto *item = new QTreeWidgetItem;
+        item->setText(0, info.fileName());
+        item->setIcon(0, icons::icon(QStringLiteral("file-text"), iconColor, 15));
+        item->setData(0, Qt::UserRole, info.absoluteFilePath());
+        if (parent)
+            parent->addChild(item);
+        else
+            m_tree->addTopLevelItem(item);
+    }
+}
+
+void MarkdownPage::refreshExplorerStyle()
+{
+    const Palette &palette = Theme::instance().palette();
+    const bool dark = palette.window.lightness() < 128;
+
+    if (m_explorer) {
+        m_explorer->setStyleSheet(
+            QStringLiteral("#mdExplorer { background: %1; border-right: 1px solid %2; }")
+                .arg(dark ? QStringLiteral("rgba(255,255,255,0.035)")
+                          : QStringLiteral("#F2F2F5"),
+                     dark ? palette.border.name(QColor::HexArgb) : QStringLiteral("#E8E8EC")));
+    }
+
+    if (m_tree) {
+        const QString hover = dark ? QStringLiteral("rgba(255,255,255,0.06)")
+                                   : QStringLiteral("rgba(12,16,26,0.045)");
+        const QString selected = Theme::withAlpha(palette.accent, dark ? 0.17 : 0.12)
+                                     .name(QColor::HexArgb);
+        m_tree->setStyleSheet(
+            QStringLiteral("QTreeWidget { background: transparent; border: none; outline: 0; color: %1; }"
+                           "QTreeWidget::item { height: 26px; border-radius: 7px; padding-left: 2px; }"
+                           "QTreeWidget::item:hover { background: %2; }"
+                           "QTreeWidget::item:selected { background: %3; color: %4; }"
+                           "QTreeWidget::branch { background: transparent; }"
+                           "QScrollBar:vertical { width: 6px; background: transparent; margin: 0; }"
+                           "QScrollBar::handle:vertical { background: %5; border-radius: 3px; min-height: 24px; }"
+                           "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+                           "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }")
+                .arg(palette.textMuted.name(QColor::HexRgb), hover, selected,
+                     palette.accent.name(QColor::HexRgb),
+                     dark ? QStringLiteral("rgba(255,255,255,0.22)")
+                          : QStringLiteral("rgba(0,0,0,0.18)")));
+    }
+
+    auto applyColor = [](QLabel *label, const QColor &color) {
+        if (!label)
+            return;
+        QPalette p = label->palette();
+        p.setColor(QPalette::WindowText, color);
+        label->setPalette(p);
+    };
+    applyColor(m_explorerTitle, palette.textMuted);
+    applyColor(m_folderLabel, palette.textFaint);
+    applyColor(m_emptyHint, palette.textFaint);
+}
+
+void MarkdownPage::selectTreeFile()
+{
+    if (!m_tree || m_file.isEmpty())
+        return;
+
+    QTreeWidgetItemIterator it(m_tree);
+    while (*it) {
+        QTreeWidgetItem *item = *it;
+        if (!item->data(0, Qt::UserRole + 1).toBool()
+            && item->data(0, Qt::UserRole).toString() == m_file) {
+            m_tree->setCurrentItem(item);
+            m_tree->scrollToItem(item);
+            return;
+        }
+        ++it;
+    }
+}
+
+void MarkdownPage::loadFile(const QString &path, bool remember)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return;
+
+    m_file = QFileInfo(path).absoluteFilePath();
+    if (m_editor)
+        m_editor->setPlainText(QString::fromUtf8(file.readAll()));
+
+    updateStats();
+    render();
+    selectTreeFile();
+    showEditor();
+
+    if (remember) {
+        rememberRecent(m_file);
+        saveSession();
+    }
+}
+
+void MarkdownPage::openFile(const QString &path)
+{
+    const QFileInfo info(path);
+    if (!info.isFile())
+        return;
+
+    const QString absolute = info.absoluteFilePath();
+    const QString parent = info.absolutePath();
+    const bool inside = !m_folder.isEmpty()
+        && absolute.startsWith(m_folder + QLatin1Char('/'), Qt::CaseInsensitive);
+
+    if (!inside && parent != m_folder) {
+        m_folder = parent;
+        refreshTree();
+    }
+
+    loadFile(absolute);
+}
+
+void MarkdownPage::openFolder(const QString &path)
+{
+    const QFileInfo info(path);
+    if (!info.isDir())
+        return;
+
+    m_folder = info.absoluteFilePath();
+    refreshTree();
+    rememberRecentFolder(m_folder);
+    showEditor();
+    saveSession();
+}
+
+void MarkdownPage::chooseFile()
+{
+    const QString path = QFileDialog::getOpenFileName(
+        this, QStringLiteral("打开 Markdown 文件"), m_folder,
+        QStringLiteral("Markdown 文件 (*.md *.markdown);;所有文件 (*.*)"));
+    if (!path.isEmpty())
+        openFile(path);
+}
+
+void MarkdownPage::chooseFolder()
+{
+    const QString path = QFileDialog::getExistingDirectory(
+        this, QStringLiteral("打开文件夹"), m_folder);
+    if (!path.isEmpty())
+        openFolder(path);
+}
+
+void MarkdownPage::restoreSession()
+{
+    const QString folder = SettingsStore::instance().string(QStringLiteral("markdown/lastFolder"));
+    if (!folder.isEmpty() && QFileInfo(folder).isDir()) {
+        m_folder = folder;
+        refreshTree();
+    }
+
+    const QString file = SettingsStore::instance().string(QStringLiteral("markdown/lastFile"));
+    if (!file.isEmpty() && QFileInfo(file).isFile()) {
+        loadFile(file, false);
+        return;
+    }
+
+    render();
+}
+
+void MarkdownPage::saveSession()
+{
+    SettingsStore::instance().setString(QStringLiteral("markdown/lastFolder"), m_folder);
+    SettingsStore::instance().setString(QStringLiteral("markdown/lastFile"), m_file);
+}
+
+
+
+QWidget *MarkdownPage::buildStart()
+{
+    const Metrics &metrics = Theme::instance().metrics();
+
+    auto *page = new QWidget(this);
+    auto *outer = new QVBoxLayout(page);
+    outer->setContentsMargins(metrics.pagePadding + 16, 26, metrics.pagePadding + 16, 30);
+    outer->setSpacing(0);
+    outer->addStretch(1);
+
+    auto *card = new GlassCard(page);
+    card->setRadius(24);
+    card->setContentMargins(QMargins(44, 36, 44, 36));
+    card->setSpacing(0);
+    card->setMinimumWidth(880);
+    card->setMaximumWidth(1040);
+
+    m_startTitle = new QLabel(QStringLiteral("Markdown"), card);
+    m_startTitle->setFont(uiFont(30, QFont::Bold));
+    card->body()->addWidget(m_startTitle);
+
+    card->body()->addSpacing(10);
+    m_startSubtitle = new QLabel(
+        QStringLiteral("打开一个 Markdown 文件，或直接打开整个文件夹浏览其中的文档。"), card);
+    m_startSubtitle->setFont(uiFont(13));
+    m_startSubtitle->setWordWrap(true);
+    card->body()->addWidget(m_startSubtitle);
+
+    auto *actions = new QHBoxLayout;
+    actions->setContentsMargins(0, 22, 0, 26);
+    actions->setSpacing(12);
+
+    auto *openFileButton =
+        new PillButton(QStringLiteral("打开文件"), QStringLiteral("file-text"), card);
+    openFileButton->setVariant(PillButton::Variant::Primary);
+    openFileButton->setTextPixelSize(13);
+    openFileButton->setMinimumWidth(132);
+    openFileButton->setFixedHeight(40);
+    connect(openFileButton, &QAbstractButton::clicked, this, &MarkdownPage::chooseFile);
+    actions->addWidget(openFileButton);
+
+    auto *openFolderButton =
+        new PillButton(QStringLiteral("打开文件夹"), QStringLiteral("folder"), card);
+    openFolderButton->setPill(false);
+    openFolderButton->setTextPixelSize(13);
+    openFolderButton->setMinimumWidth(132);
+    openFolderButton->setFixedHeight(40);
+    connect(openFolderButton, &QAbstractButton::clicked, this, &MarkdownPage::chooseFolder);
+    actions->addWidget(openFolderButton);
+
+    actions->addStretch(1);
+    card->body()->addLayout(actions);
+
+    m_recentTitle = new QLabel(QStringLiteral("最近打开"), card);
+    m_recentTitle->setFont(uiFont(12, QFont::DemiBold));
+    card->body()->addWidget(m_recentTitle);
+    card->body()->addSpacing(10);
+
+    m_recentBox = new QWidget(card);
+    m_recentLayout = new QVBoxLayout(m_recentBox);
+    m_recentLayout->setContentsMargins(0, 0, 0, 0);
+    m_recentLayout->setSpacing(6);
+    card->body()->addWidget(m_recentBox);
+
+    m_recentEmpty = new QLabel(QStringLiteral("还没有打开记录，先打开一个文件吧。"), card);
+    m_recentEmpty->setFont(uiFont(12));
+    m_recentEmpty->setWordWrap(true);
+    card->body()->addWidget(m_recentEmpty);
+
+    card->body()->addSpacing(22);
+    m_foldersTitle = new QLabel(QStringLiteral("最近文件夹"), card);
+    m_foldersTitle->setFont(uiFont(12, QFont::DemiBold));
+    card->body()->addWidget(m_foldersTitle);
+    card->body()->addSpacing(10);
+
+    m_foldersBox = new QWidget(card);
+    m_foldersLayout = new QVBoxLayout(m_foldersBox);
+    m_foldersLayout->setContentsMargins(0, 0, 0, 0);
+    m_foldersLayout->setSpacing(6);
+    card->body()->addWidget(m_foldersBox);
+
+    outer->addWidget(card, 0, Qt::AlignHCenter);
+    outer->addStretch(1);
+    return page;
+}
+
+void MarkdownPage::showStart()
+{
+    refreshRecent();
+    if (m_explorer)
+        m_explorer->hide();
+    if (m_mode)
+        m_mode->setCurrentWidget(m_startPage);
+}
+
+void MarkdownPage::showEditor()
+{
+    if (m_explorer)
+        m_explorer->show();
+    if (m_mode)
+        m_mode->setCurrentWidget(m_editorPage);
+}
+
+QStringList MarkdownPage::recentFiles() const
+{
+    const QString stored = SettingsStore::instance().string(QStringLiteral("markdown/recentFiles"));
+    QStringList files;
+    for (const QString &path : stored.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        if (QFileInfo::exists(path))
+            files.append(path);
+    }
+    return files;
+}
+
+void MarkdownPage::rememberRecent(const QString &path)
+{
+    QStringList files = recentFiles();
+    files.removeAll(path);
+    files.prepend(path);
+    while (files.size() > 6)
+        files.removeLast();
+    SettingsStore::instance().setString(QStringLiteral("markdown/recentFiles"),
+                                        files.join(QLatin1Char('\n')));
+}
+
+
+QStringList MarkdownPage::recentFolders() const
+{
+    const QString stored =
+        SettingsStore::instance().string(QStringLiteral("markdown/recentFolders"));
+    QStringList folders;
+    for (const QString &path : stored.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        if (QFileInfo(path).isDir())
+            folders.append(path);
+    }
+    return folders;
+}
+
+void MarkdownPage::rememberRecentFolder(const QString &path)
+{
+    QStringList folders = recentFolders();
+    folders.removeAll(path);
+    folders.prepend(path);
+    while (folders.size() > 4)
+        folders.removeLast();
+    SettingsStore::instance().setString(QStringLiteral("markdown/recentFolders"),
+                                        folders.join(QLatin1Char('\n')));
+}
+
+void MarkdownPage::refreshRecent()
+{
+    if (!m_recentLayout)
+        return;
+
+    while (QLayoutItem *item = m_recentLayout->takeAt(0)) {
+        if (QWidget *widget = item->widget())
+            widget->deleteLater();
+        delete item;
+    }
+    while (QLayoutItem *item = m_foldersLayout->takeAt(0)) {
+        if (QWidget *widget = item->widget())
+            widget->deleteLater();
+        delete item;
+    }
+
+    const Palette &palette = Theme::instance().palette();
+    const bool dark = palette.window.lightness() < 128;
+    const QString rowStyle =
+        QStringLiteral("QPushButton { text-align: left; padding: 0 16px; border: none;"
+                       " border-radius: 10px; background: transparent; color: %1; }"
+                       "QPushButton:hover { background: %2; }")
+            .arg(palette.text.name(QColor::HexRgb),
+                 dark ? QStringLiteral("rgba(255,255,255,0.07)") : QStringLiteral("#F2F2F5"));
+
+    auto addRow = [&](QVBoxLayout *layout, QWidget *parent, const QString &path, bool isFolder) {
+        const QFileInfo info(path);
+        auto *row = new QPushButton(parent);
+        row->setCursor(Qt::PointingHandCursor);
+        row->setIcon(icons::icon(isFolder ? QStringLiteral("folder") : QStringLiteral("file-text"),
+                                 palette.textMuted, 16));
+        row->setIconSize(QSize(16, 16));
+        row->setText(QStringLiteral("%1      %2").arg(info.fileName(), info.absolutePath()));
+        row->setFont(uiFont(12));
+        row->setFixedHeight(40);
+        row->setToolTip(path);
+        row->setStyleSheet(rowStyle);
+        connect(row, &QPushButton::clicked, this, [this, path, isFolder]() {
+            if (isFolder)
+                openFolder(path);
+            else
+                loadFile(path);
+        });
+        layout->addWidget(row);
+    };
+
+    const QStringList files = recentFiles();
+    for (const QString &path : files)
+        addRow(m_recentLayout, m_recentBox, path, false);
+    if (m_recentEmpty)
+        m_recentEmpty->setVisible(files.isEmpty());
+
+    const QStringList folders = recentFolders();
+    for (const QString &path : folders)
+        addRow(m_foldersLayout, m_foldersBox, path, true);
+    if (m_foldersTitle)
+        m_foldersTitle->setVisible(!folders.isEmpty());
+    if (m_foldersBox)
+        m_foldersBox->setVisible(!folders.isEmpty());
+}
 } // namespace dsto

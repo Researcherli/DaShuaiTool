@@ -38,6 +38,7 @@ private:
     ICoreWebView2 *m_webview = nullptr;
     QColor m_background;
     QString m_pendingHtml;
+    QString m_userDataDir;
     bool m_initializing = false;
     bool m_ready = false;
 };

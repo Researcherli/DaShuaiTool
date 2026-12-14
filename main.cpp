@@ -12,6 +12,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QTextStream>
 #include <QGuiApplication>
 #include <QTimer>
@@ -97,6 +98,24 @@ int main(int argc, char *argv[])
                    << " total=" << startupTimer.elapsed() << "\n";
         }
         return 0;
+    }
+
+    // 文件关联 / 命令行：DaSTo.exe <文件或文件夹>，启动后直接进入 Markdown
+    for (int i = 1; i < arguments.size(); ++i) {
+        const QString argument = arguments.at(i);
+        if (argument.startsWith(QStringLiteral("--")))
+            continue;
+
+        const QFileInfo info(argument);
+        if (!info.exists())
+            continue;
+
+        const QString suffix = info.suffix().toLower();
+        if (info.isDir() || suffix == QStringLiteral("md")
+            || suffix == QStringLiteral("markdown")) {
+            window.openMarkdownPath(info.absoluteFilePath());
+            break;
+        }
     }
 
     // 调试辅助：--page=模块id 直达指定页面

@@ -72,6 +72,11 @@ private:
     PillButton *m_checkButton = nullptr;
     PillButton *m_installButton = nullptr;
 
+    // Markdown 关联
+    PillButton *m_defaultAppButton = nullptr;
+
+    void refreshDefaultAppButton();
+
     QList<QPair<QLabel *, Role>> m_labels;
 };
 
