@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QPointer>
 #include <QPainter>
 #include <QResizeEvent>
 #include <QShowEvent>
@@ -229,6 +230,45 @@ void WebView::setHtml(const QString &html)
 {
     m_pendingHtml = html;
     applyPendingContent();
+}
+
+void WebView::exportPdf(const QString &path)
+{
+    if (!m_webview) {
+        logWebView(QStringLiteral("exportPdf: webview not ready"));
+        emit pdfExported(path, false);
+        return;
+    }
+
+    Microsoft::WRL::ComPtr<ICoreWebView2_7> webview7;
+    if (FAILED(m_webview->QueryInterface(IID_PPV_ARGS(&webview7))) || !webview7) {
+        logWebView(QStringLiteral("exportPdf: ICoreWebView2_7 unavailable"));
+        emit pdfExported(path, false);
+        return;
+    }
+
+    const std::wstring file = path.toStdWString();
+    QPointer<WebView> guard(this);
+    const QString target = path;
+    const HRESULT hr = webview7->PrintToPdf(
+        file.c_str(), nullptr,
+        Callback<ICoreWebView2PrintToPdfCompletedHandler>(
+            [guard, target](HRESULT errorCode, BOOL isSuccessful) -> HRESULT {
+                const bool ok = SUCCEEDED(errorCode) && isSuccessful;
+                if (auto *view = guard.data()) {
+                    logWebView(QStringLiteral("PrintToPdf ok=%1 hr=%2")
+                                   .arg(ok)
+                                   .arg(hrText(errorCode)));
+                    emit view->pdfExported(target, ok);
+                }
+                return S_OK;
+            })
+            .Get());
+
+    if (FAILED(hr)) {
+        logWebView(QStringLiteral("PrintToPdf FAILED hr=%1").arg(hrText(hr)));
+        emit pdfExported(path, false);
+    }
 }
 
 void WebView::setBackgroundColor(const QColor &color)

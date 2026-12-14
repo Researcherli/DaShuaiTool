@@ -15,8 +15,11 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QScrollArea>
+#include <QResizeEvent>
 #include <QSpinBox>
 #include <QVBoxLayout>
+
+#include <cstring>
 
 #include <algorithm>
 
@@ -87,22 +90,85 @@ void BaseConverterPage::build()
     root->addWidget(scroll);
 
     auto *content = new QWidget(scroll);
-    auto *layout = new QVBoxLayout(content);
-    layout->setContentsMargins(metrics.pagePadding, 14, metrics.pagePadding, 26);
-    layout->setSpacing(14);
+    m_contentLayout = new QVBoxLayout(content);
+    m_contentLayout->setContentsMargins(metrics.pagePadding, 14, metrics.pagePadding, 26);
+    m_contentLayout->setSpacing(14);
     scroll->setWidget(content);
 
-    // 数值与位编辑器并排，右侧位图更紧凑
-    auto *topRow = new QHBoxLayout;
-    topRow->setContentsMargins(0, 0, 0, 0);
-    topRow->setSpacing(14);
-    topRow->addWidget(buildValueCard(content), 3);
-    topRow->addWidget(buildBitCard(content), 2);
-    layout->addLayout(topRow);
+    m_valueCard = buildValueCard(content);
+    m_bitCard = buildBitCard(content);
+    m_opCard = buildOpCard(content);
+    m_fieldCard = buildFieldCard(content);
+    m_byteCard = buildByteCard(content);
+    m_floatCard = buildFloatCard(content);
 
-    layout->addWidget(buildOpCard(content));
-    layout->addWidget(buildFieldCard(content));
-    layout->addStretch(1);
+    rebuildColumns();
+}
+
+void BaseConverterPage::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    rebuildColumns();
+}
+
+void BaseConverterPage::rebuildColumns()
+{
+    if (!m_contentLayout || !m_valueCard)
+        return;
+
+    const bool wide = width() >= 1180;
+    if (wide == m_wideLayout && m_contentLayout->count() > 0)
+        return;
+    m_wideLayout = wide;
+
+    while (QLayoutItem *item = m_contentLayout->takeAt(0)) {
+        if (QLayout *child = item->layout()) {
+            while (QLayoutItem *sub = child->takeAt(0))
+                delete sub;
+            delete child;
+        }
+        delete item;
+    }
+
+    if (wide) {
+        m_valueCard->setMinimumHeight(260);
+        m_bitCard->setMinimumHeight(260);
+        for (QWidget *card : {m_opCard, m_fieldCard, m_byteCard, m_floatCard})
+            card->setMinimumHeight(160);
+
+        auto *topRow = new QHBoxLayout;
+        topRow->setContentsMargins(0, 0, 0, 0);
+        topRow->setSpacing(14);
+        topRow->addWidget(m_valueCard, 3);
+        topRow->addWidget(m_bitCard, 2);
+
+        auto *bottomRow = new QHBoxLayout;
+        bottomRow->setContentsMargins(0, 0, 0, 0);
+        bottomRow->setSpacing(14);
+        bottomRow->addWidget(m_opCard, 1);
+        bottomRow->addWidget(m_fieldCard, 1);
+
+        auto *extraRow = new QHBoxLayout;
+        extraRow->setContentsMargins(0, 0, 0, 0);
+        extraRow->setSpacing(14);
+        extraRow->addWidget(m_byteCard, 1);
+        extraRow->addWidget(m_floatCard, 1);
+
+        m_contentLayout->addLayout(topRow, 2);
+        m_contentLayout->addLayout(bottomRow, 1);
+        m_contentLayout->addLayout(extraRow, 1);
+    } else {
+        // 窄屏：单列堆叠，卡片按内容高度，避免大块留白
+        m_valueCard->setMinimumHeight(0);
+        m_bitCard->setMinimumHeight(0);
+        for (QWidget *card : {m_opCard, m_fieldCard, m_byteCard, m_floatCard})
+            card->setMinimumHeight(0);
+
+        for (QWidget *card : {m_valueCard, m_bitCard, m_opCard, m_fieldCard, m_byteCard,
+                              m_floatCard})
+            m_contentLayout->addWidget(card);
+        m_contentLayout->addStretch(1);
+    }
 }
 
 QWidget *BaseConverterPage::buildValueCard(QWidget *parent)
@@ -145,19 +211,20 @@ QWidget *BaseConverterPage::buildValueCard(QWidget *parent)
     // 四个进制行
     auto addBaseRow = [this, card](const QString &name) {
         auto *row = new QWidget(card);
+        row->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
         auto *line = new QHBoxLayout(row);
         line->setContentsMargins(0, 0, 0, 0);
         line->setSpacing(12);
 
         auto *tag = makeLabel(name, 11, QFont::Bold, Role::Faint, row);
         tag->setFixedWidth(40);
-        tag->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-        line->addWidget(tag, 0, Qt::AlignTop);
+        tag->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
+        line->addWidget(tag, 0);
 
         auto *value = makeLabel(QString(), 14, QFont::Normal, Role::Text, row);
         value->setTextInteractionFlags(Qt::TextSelectableByMouse);
         value->setWordWrap(true);
-        value->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+        value->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
         line->addWidget(value, 1);
 
         auto *copy = new IconButton(QStringLiteral("copy"), 26, 13, row);
@@ -167,7 +234,7 @@ QWidget *BaseConverterPage::buildValueCard(QWidget *parent)
         connect(copy, &QAbstractButton::clicked, this, [value]() {
             QGuiApplication::clipboard()->setText(value->text());
         });
-        line->addWidget(copy, 0, Qt::AlignTop);
+        line->addWidget(copy, 0);
 
         return std::make_pair(row, value);
     };
@@ -187,9 +254,6 @@ QWidget *BaseConverterPage::buildValueCard(QWidget *parent)
     auto bin = addBaseRow(QStringLiteral("BIN"));
     m_binValue = bin.second;
     card->body()->addWidget(bin.first);
-
-    // 卡片高度由同一行右侧卡片决定，多余空间留在底部，避免各行被拉开
-    card->body()->addStretch(1);
 
     return card;
 }
@@ -212,7 +276,9 @@ QWidget *BaseConverterPage::buildBitCard(QWidget *parent)
 
     m_grid = new BitGrid(card);
     connect(m_grid, &BitGrid::valueChanged, this, [this](quint64 value) { setValue(value); });
-    card->body()->addWidget(m_grid, 0, Qt::AlignLeft);
+    card->body()->addStretch(1);
+    card->body()->addWidget(m_grid, 0, Qt::AlignCenter);
+    card->body()->addStretch(1);
 
     return card;
 }
@@ -223,6 +289,7 @@ QWidget *BaseConverterPage::buildOpCard(QWidget *parent)
     card->setRadius(20);
     card->setContentMargins(QMargins(22, 18, 22, 20));
     card->setSpacing(12);
+    card->body()->addStretch(1);
     card->body()->addWidget(makeLabel(QStringLiteral("位运算"), 15, QFont::Bold, Role::Text, card));
 
     auto *row = new QHBoxLayout;
@@ -256,6 +323,7 @@ QWidget *BaseConverterPage::buildOpCard(QWidget *parent)
     row->addWidget(m_opResult, 1);
 
     card->body()->addLayout(row);
+    card->body()->addStretch(1);
 
     auto recompute = [this]() {
         bool okA = false;
@@ -310,6 +378,7 @@ QWidget *BaseConverterPage::buildFieldCard(QWidget *parent)
     card->setRadius(20);
     card->setContentMargins(QMargins(22, 18, 22, 22));
     card->setSpacing(12);
+    card->body()->addStretch(1);
     card->body()->addWidget(makeLabel(QStringLiteral("位域提取"), 15, QFont::Bold, Role::Text, card));
 
     auto *row = new QHBoxLayout;
@@ -337,6 +406,7 @@ QWidget *BaseConverterPage::buildFieldCard(QWidget *parent)
     row->addWidget(m_fieldValue, 1);
 
     card->body()->addLayout(row);
+    card->body()->addStretch(1);
 
     auto recompute = [this]() {
         const int start = m_fieldStart->value();
@@ -354,6 +424,112 @@ QWidget *BaseConverterPage::buildFieldCard(QWidget *parent)
     recompute();
 
     return card;
+}
+
+QWidget *BaseConverterPage::buildByteCard(QWidget *parent)
+{
+    auto *card = new GlassCard(parent);
+    card->setRadius(20);
+    card->setContentMargins(QMargins(22, 18, 22, 20));
+    card->setSpacing(12);
+    card->body()->addStretch(1);
+
+    auto *header = new QHBoxLayout;
+    header->setContentsMargins(0, 0, 0, 0);
+    header->setSpacing(10);
+    header->addWidget(makeLabel(QStringLiteral("字节视图"), 15, QFont::Bold, Role::Text, card));
+    header->addStretch(1);
+
+    m_byteOrder = new QComboBox(card);
+    m_byteOrder->setCursor(Qt::PointingHandCursor);
+    m_byteOrder->addItem(QStringLiteral("大端"), 0);
+    m_byteOrder->addItem(QStringLiteral("小端"), 1);
+    header->addWidget(m_byteOrder);
+    card->body()->addLayout(header);
+
+    m_bytesValue = makeLabel(QString(), 18, QFont::DemiBold, Role::Accent, card);
+    m_bytesValue->setFont(uiFont(18, QFont::DemiBold));
+    m_bytesValue->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    card->body()->addWidget(m_bytesValue);
+
+    auto *hint = makeLabel(QStringLiteral("按所选端序排列；抓包、寄存器对照时直接看这一行。"),
+                           11, QFont::Normal, Role::Muted, card);
+    hint->setWordWrap(true);
+    card->body()->addWidget(hint);
+    card->body()->addStretch(1);
+
+    connect(m_byteOrder, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int) { refreshExtra(); });
+    return card;
+}
+
+QWidget *BaseConverterPage::buildFloatCard(QWidget *parent)
+{
+    auto *card = new GlassCard(parent);
+    card->setRadius(20);
+    card->setContentMargins(QMargins(22, 18, 22, 20));
+    card->setSpacing(12);
+    card->body()->addStretch(1);
+    card->body()->addWidget(
+        makeLabel(QStringLiteral("浮点与字符"), 15, QFont::Bold, Role::Text, card));
+
+    auto *floatRow = new QHBoxLayout;
+    floatRow->setContentsMargins(0, 0, 0, 0);
+    floatRow->setSpacing(10);
+    floatRow->addWidget(makeLabel(QStringLiteral("float32"), 12, QFont::Normal, Role::Muted, card));
+    m_floatValue = makeLabel(QStringLiteral("—"), 14, QFont::DemiBold, Role::Accent, card);
+    m_floatValue->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    floatRow->addWidget(m_floatValue, 1);
+    card->body()->addLayout(floatRow);
+
+    auto *charRow = new QHBoxLayout;
+    charRow->setContentsMargins(0, 0, 0, 0);
+    charRow->setSpacing(10);
+    charRow->addWidget(makeLabel(QStringLiteral("字符"), 12, QFont::Normal, Role::Muted, card));
+    m_charValue = makeLabel(QStringLiteral("—"), 14, QFont::DemiBold, Role::Accent, card);
+    m_charValue->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    charRow->addWidget(m_charValue, 1);
+    card->body()->addLayout(charRow);
+
+    auto *hint = makeLabel(QStringLiteral("低 32 位按 IEEE 754 解释为 float32，同一数值按 Unicode 码点解释为字符。"),
+                           11, QFont::Normal, Role::Muted, card);
+    hint->setWordWrap(true);
+    card->body()->addWidget(hint);
+    card->body()->addStretch(1);
+    return card;
+}
+
+void BaseConverterPage::refreshExtra()
+{
+    if (!m_bytesValue)
+        return;
+
+    const int bytes = m_width / 8;
+    const bool little = m_byteOrder && m_byteOrder->currentIndex() == 1;
+    QStringList parts;
+    for (int i = 0; i < bytes; ++i) {
+        const int shift = little ? i * 8 : (bytes - 1 - i) * 8;
+        parts << QString::number((m_value >> shift) & 0xFF, 16)
+                     .toUpper()
+                     .rightJustified(2, QLatin1Char('0'));
+    }
+    m_bytesValue->setText(parts.join(QLatin1Char(' ')));
+
+    const quint32 bits = quint32(m_value & 0xFFFFFFFF);
+    float f = 0.0f;
+    std::memcpy(&f, &bits, sizeof(f));
+    if (m_floatValue)
+        m_floatValue->setText(QString::number(double(f), 'g', 7));
+
+    if (m_charValue) {
+        const uint cp = uint(m_value);
+        if (cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+            m_charValue->setText(QStringLiteral("—"));
+        } else {
+            const char32_t c = char32_t(cp);
+            m_charValue->setText(QString::fromUcs4(&c, 1));
+        }
+    }
 }
 
 QLabel *BaseConverterPage::makeLabel(const QString &text, int pixelSize, QFont::Weight weight,
@@ -516,6 +692,7 @@ void BaseConverterPage::refreshAll()
         m_fieldValue->setText(
             QStringLiteral("%1    (%2)").arg(hexText(field)).arg(QString::number(field)));
     }
+    refreshExtra();
 }
 
 void BaseConverterPage::refreshTheme()

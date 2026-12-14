@@ -282,6 +282,20 @@ MarkdownPage::MarkdownPage(QWidget *parent)
         toggleView();
     }
 
+    // 调试：--pdf=<路径> 启动后把当前内容导出为 PDF，便于自动验证
+    QString pdfPath;
+    for (const QString &argument : arguments) {
+        if (argument.startsWith(QStringLiteral("--pdf=")))
+            pdfPath = argument.mid(6);
+    }
+    if (!pdfPath.isEmpty()) {
+        QTimer::singleShot(4000, this, [this, pdfPath]() {
+            showEditor();
+            if (m_preview)
+                m_preview->exportPdf(pdfPath);
+        });
+    }
+
     connect(&Theme::instance(), &Theme::changed, this, &MarkdownPage::refreshTheme);
 }
 
@@ -337,16 +351,10 @@ void MarkdownPage::build()
     m_stats->setFont(uiFont(11));
     toolbar->addWidget(m_stats);
 
-    auto *copyButton = new PillButton(QStringLiteral("复制 HTML"), QStringLiteral("copy"), m_editorPage);
-    copyButton->setPill(false);
-    copyButton->setTextPixelSize(12);
-    connect(copyButton, &QAbstractButton::clicked, this, &MarkdownPage::copyHtml);
-    toolbar->addWidget(copyButton);
-
-    auto *exportButton = new PillButton(QStringLiteral("导出 HTML"), QStringLiteral("download"), m_editorPage);
+    auto *exportButton = new PillButton(QStringLiteral("导出 PDF"), QStringLiteral("download"), m_editorPage);
     exportButton->setVariant(PillButton::Variant::Primary);
     exportButton->setTextPixelSize(12);
-    connect(exportButton, &QAbstractButton::clicked, this, &MarkdownPage::exportHtml);
+    connect(exportButton, &QAbstractButton::clicked, this, &MarkdownPage::exportPdf);
     toolbar->addWidget(exportButton);
 
     contentLayout->addLayout(toolbar);
@@ -368,6 +376,10 @@ void MarkdownPage::build()
 
     m_preview = new WebView(m_stack);
     m_stack->addWidget(m_preview);
+    connect(m_preview, &WebView::pdfExported, this, [this](const QString &, bool ok) {
+        if (m_viewLabel)
+            m_viewLabel->setText(ok ? QStringLiteral("已导出 PDF") : QStringLiteral("PDF 导出失败"));
+    });
 
     card->body()->addWidget(m_stack, 1);
     contentLayout->addWidget(card, 1);
@@ -582,32 +594,20 @@ void MarkdownPage::applyEditorStyle()
     }
 }
 
-void MarkdownPage::exportHtml()
+void MarkdownPage::exportPdf()
 {
-    if (!m_editor)
+    if (!m_preview)
         return;
 
+    const QString suggested = m_file.isEmpty()
+        ? QStringLiteral("untitled.pdf")
+        : QFileInfo(m_file).completeBaseName() + QStringLiteral(".pdf");
     const QString path = QFileDialog::getSaveFileName(
-        this, QStringLiteral("导出 HTML"), QStringLiteral("untitled.html"),
-        QStringLiteral("HTML 文件 (*.html)"));
+        this, QStringLiteral("导出 PDF"), suggested, QStringLiteral("PDF 文件 (*.pdf)"));
     if (path.isEmpty())
         return;
 
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
-        return;
-
-    QTextStream stream(&file);
-    stream.setEncoding(QStringConverter::Utf8);
-    stream << buildPage(markdownToHtml(m_editor->toPlainText()));
-}
-
-void MarkdownPage::copyHtml()
-{
-    if (!m_editor)
-        return;
-
-    QGuiApplication::clipboard()->setText(buildPage(markdownToHtml(m_editor->toPlainText())));
+    m_preview->exportPdf(path);
 }
 
 

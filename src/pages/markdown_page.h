@@ -56,8 +56,7 @@ private:
     void applyEditorStyle();
     void updateStats();
     void toggleView();
-    void exportHtml();
-    void copyHtml();
+    void exportPdf();
     QString buildStyleSheet() const;
     QString buildPage(const QString &bodyHtml) const;
 

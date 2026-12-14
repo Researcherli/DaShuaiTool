@@ -8,6 +8,7 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QSpinBox;
+class QVBoxLayout;
 
 namespace dsto {
 
@@ -23,15 +24,19 @@ public:
 
 protected:
     void showEvent(QShowEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
     enum class Role { Text, Muted, Faint, Accent };
 
     void build();
+    void rebuildColumns();
     QWidget *buildValueCard(QWidget *parent);
     QWidget *buildBitCard(QWidget *parent);
     QWidget *buildOpCard(QWidget *parent);
     QWidget *buildFieldCard(QWidget *parent);
+    QWidget *buildByteCard(QWidget *parent);
+    QWidget *buildFloatCard(QWidget *parent);
 
     QLabel *makeLabel(const QString &text, int pixelSize, QFont::Weight weight, Role role,
                       QWidget *parent);
@@ -41,6 +46,7 @@ private:
     void setValue(quint64 value, bool syncInput = true);
     void parseInput();
     void refreshAll();
+    void refreshExtra();
     void refreshTheme();
 
     QString hexText(quint64 value) const;
@@ -68,6 +74,20 @@ private:
     QSpinBox *m_fieldStart = nullptr;
     QSpinBox *m_fieldLength = nullptr;
     QLabel *m_fieldValue = nullptr;
+
+    QComboBox *m_byteOrder = nullptr;
+    QLabel *m_bytesValue = nullptr;
+    QLabel *m_floatValue = nullptr;
+    QLabel *m_charValue = nullptr;
+
+    QVBoxLayout *m_contentLayout = nullptr;
+    QWidget *m_valueCard = nullptr;
+    QWidget *m_bitCard = nullptr;
+    QWidget *m_opCard = nullptr;
+    QWidget *m_fieldCard = nullptr;
+    QWidget *m_byteCard = nullptr;
+    QWidget *m_floatCard = nullptr;
+    bool m_wideLayout = true;
 
     QVector<QPair<QLabel *, Role>> m_labels;
 };
