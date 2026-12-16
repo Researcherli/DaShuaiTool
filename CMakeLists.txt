@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(DaSTo VERSION 0.1.15 LANGUAGES CXX)
+project(DaSTo VERSION 0.1.16 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,6 +32,8 @@ set(DSTO_SOURCES
     src/core/update_service.cpp
     src/core/serial_session.h
     src/core/serial_session.cpp
+    src/core/charge_usb3_client.h
+    src/core/charge_usb3_client.cpp
 
     src/platform/window_chrome.h
     src/platform/window_chrome.cpp
@@ -71,6 +73,8 @@ set(DSTO_SOURCES
     src/ui/widgets/thin_progress_bar.cpp
     src/ui/widgets/serial_plot.h
     src/ui/widgets/serial_plot.cpp
+    src/ui/widgets/charge_wave_plot.h
+    src/ui/widgets/charge_wave_plot.cpp
     src/ui/widgets/serial_highlight.h
     src/ui/widgets/serial_highlight.cpp
 
@@ -90,6 +94,8 @@ set(DSTO_SOURCES
     src/pages/serial_page.cpp
     src/pages/serial_multi_view.h
     src/pages/serial_multi_view.cpp
+    src/pages/charge_protocol_page.h
+    src/pages/charge_protocol_page.cpp
 
     src/modules/system_info_module.h
     src/modules/system_info_module.cpp
@@ -99,6 +105,8 @@ set(DSTO_SOURCES
     src/modules/markdown_module.cpp
     src/modules/serial_module.h
     src/modules/serial_module.cpp
+    src/modules/charge_protocol_module.h
+    src/modules/charge_protocol_module.cpp
 )
 
 # Windows 可执行文件图标（资源管理器与桌面快捷方式都会用它）

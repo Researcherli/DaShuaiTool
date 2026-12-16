@@ -4,6 +4,7 @@
 
 #include <QPainter>
 #include <QPainterPath>
+#include <QVariant>
 
 #include <cmath>
 
@@ -37,6 +38,18 @@ SerialPlot::SerialPlot(QWidget *parent)
     : QWidget(parent)
 {
     setMinimumHeight(120);
+}
+
+void SerialPlot::setSeriesNames(const QStringList &names)
+{
+    setProperty("dstoSeriesNames", names);
+    update();
+}
+
+void SerialPlot::setPlaceholder(const QString &text)
+{
+    setProperty("dstoPlaceholder", text);
+    update();
 }
 
 void SerialPlot::setMaxPoints(int points)
@@ -121,8 +134,11 @@ void SerialPlot::paintEvent(QPaintEvent *)
 
     if (!hasData) {
         painter.setPen(QColor(0x6E, 0x71, 0x76));
+        const QString placeholder = property("dstoPlaceholder").toString();
         painter.drawText(rect(), Qt::AlignCenter,
-                         QStringLiteral("等待数据：收到形如 1,2,3 的行后自动绘图"));
+                         placeholder.isEmpty()
+                             ? QStringLiteral("等待数据：收到形如 1,2,3 的行后自动绘图")
+                             : placeholder);
         return;
     }
 
@@ -225,7 +241,8 @@ void SerialPlot::paintEvent(QPaintEvent *)
         painter.drawPath(path);
     }
 
-    // 图例：通道号 + 最新值
+    // 图例：通道名 + 最新值
+    const QStringList names = property("dstoSeriesNames").toStringList();
     painter.setPen(Qt::NoPen);
     int legendX = int(area.left()) + 4;
     for (int s = 0; s < m_series.size(); ++s) {
@@ -236,7 +253,10 @@ void SerialPlot::paintEvent(QPaintEvent *)
         painter.setBrush(color);
         painter.drawRoundedRect(QRectF(legendX, 4, 10, 10), 2, 2);
         painter.setPen(QColor(0x4A, 0x4D, 0x52));
-        const QString text = QStringLiteral("CH%1 %2").arg(s + 1).arg(formatTick(series.last()));
+        const QString name = (s < names.size() && !names.at(s).isEmpty())
+                                 ? names.at(s)
+                                 : QStringLiteral("CH%1").arg(s + 1);
+        const QString text = QStringLiteral("%1 %2").arg(name, formatTick(series.last()));
         painter.drawText(QPointF(legendX + 14, 13), text);
         painter.setPen(Qt::NoPen);
         legendX += 18 + metrics.horizontalAdvance(text);

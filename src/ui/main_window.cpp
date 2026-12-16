@@ -115,8 +115,9 @@ void MainWindow::setupUi()
     });
     connect(m_titleBar, &TitleBar::closeRequested, this, &QWidget::close);
     connect(m_titleBar, &TitleBar::backRequested, this, [this]() {
-        // Markdown / 串口助手是独立子界面，返回直接回主界面
-        if (m_currentId == QStringLiteral("markdown") || m_currentId == QStringLiteral("serial")) {
+        // Markdown / 串口助手 / 充电协议是独立子界面，返回直接回主界面
+        if (m_currentId == QStringLiteral("markdown") || m_currentId == QStringLiteral("serial")
+            || m_currentId == QStringLiteral("charge-protocol")) {
             navigateToInternal(QStringLiteral("home"), true);
             return;
         }
@@ -211,8 +212,9 @@ void MainWindow::navigateToInternal(const QString &id, bool animated)
 
     m_body->setCurrentWidget(m_mainView);
 
-    // Markdown / 串口助手使用独立子界面：隐藏全局侧边栏，让内容占满窗口
-    const bool subPage = (id == QStringLiteral("markdown") || id == QStringLiteral("serial"));
+    // Markdown / 串口助手 / 充电协议使用独立子界面：隐藏全局侧边栏，让内容占满窗口
+    const bool subPage = (id == QStringLiteral("markdown") || id == QStringLiteral("serial")
+                          || id == QStringLiteral("charge-protocol"));
     if (m_sidebar)
         m_sidebar->setVisible(!subPage);
     m_titleBar->setBackVisible(subPage);

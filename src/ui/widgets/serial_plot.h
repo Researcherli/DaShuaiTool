@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QString>
+#include <QStringList>
 #include <QVector>
 #include <QWidget>
 
@@ -17,6 +19,11 @@ public:
     void appendValuesBatch(const QVector<QVector<double>> &rows);
     void clear();
     void setMaxPoints(int points);
+
+    /// 图例中显示通道名；未设置时回退为 CH1 / CH2。
+    void setSeriesNames(const QStringList &names);
+    /// 无数据时的提示文字。
+    void setPlaceholder(const QString &text);
 
 protected:
     void paintEvent(QPaintEvent *event) override;

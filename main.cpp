@@ -3,6 +3,7 @@
 #include "app/theme.h"
 #include "core/module_registry.h"
 #include "modules/base_converter_module.h"
+#include "modules/charge_protocol_module.h"
 #include "modules/markdown_module.h"
 #include "modules/serial_module.h"
 #include "modules/system_info_module.h"
@@ -67,6 +68,7 @@ int main(int argc, char *argv[])
     dsto::ModuleRegistry::instance().add(std::make_unique<dsto::BaseConverterModule>());
     dsto::ModuleRegistry::instance().add(std::make_unique<dsto::MarkdownModule>());
     dsto::ModuleRegistry::instance().add(std::make_unique<dsto::SerialModule>());
+    dsto::ModuleRegistry::instance().add(std::make_unique<dsto::ChargeProtocolModule>());
 
     // 构建期工具：--export-icon=目录，导出各尺寸图标 PNG
     for (const QString &argument : arguments) {
