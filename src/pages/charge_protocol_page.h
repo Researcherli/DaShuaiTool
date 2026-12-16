@@ -10,17 +10,22 @@
 #include <QtGlobal>
 
 class QComboBox;
+class QEvent;
+class QGridLayout;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
+class QScrollArea;
 class QSpinBox;
 class QStackedWidget;
 
 namespace dsto {
 
+class ChargeCdcClient;
 class ChargeUsb3Client;
 class ChargeWavePlot;
 class PillButton;
+class SidebarItem;
 
 /// 充电协议独立子界面：设备连接栏 + 协议测试 / 电压波形 / 运行日志三个分页。
 class ChargeProtocolPage : public QWidget
@@ -31,10 +36,14 @@ public:
     explicit ChargeProtocolPage(QWidget *parent = nullptr);
     ~ChargeProtocolPage() override;
 
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 private:
     enum class Role { Text, Muted, Faint, Accent, Success, Warning, Danger };
     enum class WaveStatus { Idle, Waiting, Streaming, Stopped };
     enum class Tab { Protocol = 0, Wave = 1, Log = 2 };
+    enum class Mode { Cdc = 0, Usb3 = 1 };
 
     void build();
     QWidget *buildConnectionBar(QWidget *parent);
@@ -66,6 +75,18 @@ private:
     void setWaveStatus(WaveStatus status, const QString &text);
     void applyConnectedUi();
     void applyDisconnectedUi(bool keepStatus);
+    void selectMode(Mode mode);
+    void updateModeUi();
+    void refreshSerialPorts();
+    void updateProtocolLayout();
+
+    bool hasClient() const;
+    bool isClientOpen() const;
+    bool sendClientCommand(const QByteArray &data);
+    QString modeName() const;
+    QString linkName() const;
+    QString notConnectedHint() const;
+    QString wavePlaceholder() const;
 
     void connectDevice();
     void disconnectDevice();
@@ -96,15 +117,23 @@ private:
         QLabel *value = nullptr;
     };
 
-    ChargeUsb3Client *m_client = nullptr;
+    QVector<SidebarItem *> m_modeNav;
+    Mode m_mode = Mode::Cdc;
+    ChargeUsb3Client *m_usb3Client = nullptr;
+    ChargeCdcClient *m_cdcClient = nullptr;
     bool m_connected = false;
     bool m_connecting = false;
     bool m_statusError = false;
     QString m_statusText;
 
     QLabel *m_deviceBadge = nullptr;
+    QLabel *m_deviceTitle = nullptr;
     QLabel *m_statusLabel = nullptr;
+    QWidget *m_usb3Controls = nullptr;
+    QWidget *m_cdcControls = nullptr;
     QSpinBox *m_deviceIndex = nullptr;
+    QComboBox *m_serialPortCombo = nullptr;
+    PillButton *m_refreshPortsButton = nullptr;
     PillButton *m_connectButton = nullptr;
 
     QVector<PillButton *> m_tabButtons;
@@ -118,6 +147,7 @@ private:
     PillButton *m_adjButton = nullptr;
     QLineEdit *m_customEdit = nullptr;
     PillButton *m_sendButton = nullptr;
+    QLabel *m_transportHintLabel = nullptr;
     QPlainTextEdit *m_logPreview = nullptr;
     QPlainTextEdit *m_logView = nullptr;
 
@@ -142,6 +172,11 @@ private:
     QString m_waveStatusText;
 
     QVector<LabelRef> m_labels;
+
+    QScrollArea *m_protocolScroll = nullptr;
+    QGridLayout *m_protocolGrid = nullptr;
+    QWidget *m_protocolRightPane = nullptr;
+    int m_protocolLayoutMode = -1;
 
     int m_activeGroup = 0;
     bool m_waveRunning = false;

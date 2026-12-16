@@ -34,6 +34,8 @@ set(DSTO_SOURCES
     src/core/serial_session.cpp
     src/core/charge_usb3_client.h
     src/core/charge_usb3_client.cpp
+    src/core/charge_cdc_client.h
+    src/core/charge_cdc_client.cpp
 
     src/platform/window_chrome.h
     src/platform/window_chrome.cpp

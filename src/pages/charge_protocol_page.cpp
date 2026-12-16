@@ -2,7 +2,9 @@
 
 #include "app/icons.h"
 #include "app/theme.h"
+#include "core/charge_cdc_client.h"
 #include "core/charge_usb3_client.h"
+#include "ui/sidebar.h"
 #include "ui/widgets/charge_wave_plot.h"
 #include "ui/widgets/glass_card.h"
 #include "ui/widgets/pill_button.h"
@@ -11,6 +13,7 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QEnterEvent>
+#include <QEvent>
 #include <QFontMetrics>
 #include <QFrame>
 #include <QGridLayout>
@@ -22,12 +25,15 @@
 #include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QScrollArea>
+#include <QSerialPortInfo>
+#include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTextCursor>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <utility>
 
 namespace dsto {
@@ -220,41 +226,93 @@ ChargeProtocolPage::ChargeProtocolPage(QWidget *parent)
 
 ChargeProtocolPage::~ChargeProtocolPage()
 {
-    if (!m_client)
-        return;
-
-    ChargeUsb3Client *client = m_client;
-    m_client = nullptr;
-    client->disconnect(this);
-    if (client->isOpen())
-        client->sendCommand(QByteArrayLiteral("wave off\n"));
-    client->requestStop();
-    if (!client->wait(1500)) {
-        client->terminate();
-        client->wait(500);
+    if (m_cdcClient) {
+        ChargeCdcClient *client = m_cdcClient;
+        m_cdcClient = nullptr;
+        client->disconnect(this);
+        if (client->isOpen())
+            client->sendCommand(QByteArrayLiteral("wave off\n"));
+        client->requestStop();
+        if (!client->wait(1500)) {
+            client->terminate();
+            client->wait(500);
+        }
+        delete client;
     }
-    delete client;
+    if (m_usb3Client) {
+        ChargeUsb3Client *client = m_usb3Client;
+        m_usb3Client = nullptr;
+        client->disconnect(this);
+        if (client->isOpen())
+            client->sendCommand(QByteArrayLiteral("wave off\n"));
+        client->requestStop();
+        if (!client->wait(1500)) {
+            client->terminate();
+            client->wait(500);
+        }
+        delete client;
+    }
 }
 
 void ChargeProtocolPage::build()
 {
     const Metrics &metrics = Theme::instance().metrics();
 
-    auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(metrics.pagePadding, 8, metrics.pagePadding, 16);
-    root->setSpacing(12);
+    auto *root = new QHBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
 
-    root->addWidget(buildConnectionBar(this));
-    root->addWidget(buildTabBar(this));
+    // ------------------------------------------------------------ 左侧连接方式导航
+    auto *nav = new QWidget(this);
+    nav->setFixedWidth(196);
+    auto *navLayout = new QVBoxLayout(nav);
+    navLayout->setContentsMargins(16, 10, 12, 16);
+    navLayout->setSpacing(4);
 
-    m_stack = new QStackedWidget(this);
+    const struct
+    {
+        Mode mode;
+        QString icon;
+        QString title;
+    } entries[] = {
+        {Mode::Cdc, QStringLiteral("plug"), QStringLiteral("CDC 串口")},
+        {Mode::Usb3, QStringLiteral("zap"), QStringLiteral("USB3 设备")},
+    };
+
+    for (const auto &entry : entries) {
+        auto *item = new SidebarItem(QStringLiteral("charge-mode-%1").arg(int(entry.mode)),
+                                     entry.icon, entry.title, nav);
+        const Mode mode = entry.mode;
+        connect(item, &QAbstractButton::clicked, this, [this, mode]() { selectMode(mode); });
+        navLayout->addWidget(item);
+        m_modeNav.append(item);
+    }
+    navLayout->addStretch(1);
+    root->addWidget(nav);
+
+    // ------------------------------------------------------------ 右侧内容区
+    auto *content = new QWidget(this);
+    auto *contentLayout = new QVBoxLayout(content);
+    contentLayout->setContentsMargins(metrics.pagePadding - 8, 8, metrics.pagePadding, 16);
+    contentLayout->setSpacing(12);
+
+    contentLayout->addWidget(buildConnectionBar(content));
+    contentLayout->addWidget(buildTabBar(content));
+
+    m_stack = new QStackedWidget(content);
     m_stack->setObjectName(QStringLiteral("chargeStack"));
     m_stack->addWidget(buildProtocolTab());
     m_stack->addWidget(buildWaveTab());
     m_stack->addWidget(buildLogTab());
-    root->addWidget(m_stack, 1);
+    contentLayout->addWidget(m_stack, 1);
+    root->addWidget(content, 1);
+
+    if (m_protocolScroll)
+        m_protocolScroll->viewport()->installEventFilter(this);
 
     selectTab(int(Tab::Protocol));
+    updateModeUi();
+    refreshSerialPorts();
 }
 
 QLabel *ChargeProtocolPage::makeLabel(const QString &text, int pixelSize, QFont::Weight weight,
@@ -285,23 +343,55 @@ QWidget *ChargeProtocolPage::buildConnectionBar(QWidget *parent)
     auto *titleColumn = new QVBoxLayout;
     titleColumn->setContentsMargins(0, 0, 0, 0);
     titleColumn->setSpacing(1);
-    titleColumn->addWidget(makeLabel(QStringLiteral("USB3 协议设备"), 13, QFont::DemiBold,
-                                      Role::Text, card));
+    m_deviceTitle = makeLabel(QStringLiteral("CDC 虚拟串口"), 13, QFont::DemiBold, Role::Text, card);
+    titleColumn->addWidget(m_deviceTitle);
     m_statusLabel = makeLabel(QStringLiteral("未连接"), 11, QFont::Normal, Role::Muted, card);
     m_statusLabel->setMinimumWidth(0);
     titleColumn->addWidget(m_statusLabel);
     row->addLayout(titleColumn, 1);
 
-    row->addWidget(makeLabel(QStringLiteral("设备序号"), 11, QFont::Normal, Role::Muted, card));
-
-    m_deviceIndex = new QSpinBox(card);
+    m_usb3Controls = new QWidget(card);
+    auto *usb3Row = new QHBoxLayout(m_usb3Controls);
+    usb3Row->setContentsMargins(0, 0, 0, 0);
+    usb3Row->setSpacing(8);
+    usb3Row->addWidget(makeLabel(QStringLiteral("设备序号"), 11, QFont::Normal, Role::Muted,
+                                 m_usb3Controls));
+    m_deviceIndex = new QSpinBox(m_usb3Controls);
     m_deviceIndex->setRange(0, 15);
     m_deviceIndex->setValue(0);
     m_deviceIndex->setButtonSymbols(QAbstractSpinBox::NoButtons);
     m_deviceIndex->setAlignment(Qt::AlignCenter);
     m_deviceIndex->setFixedSize(62, 32);
     m_deviceIndex->setToolTip(QStringLiteral("CH375DLL 设备序号"));
-    row->addWidget(m_deviceIndex);
+    usb3Row->addWidget(m_deviceIndex);
+    row->addWidget(m_usb3Controls);
+
+    m_cdcControls = new QWidget(card);
+    auto *cdcRow = new QHBoxLayout(m_cdcControls);
+    cdcRow->setContentsMargins(0, 0, 0, 0);
+    cdcRow->setSpacing(8);
+    cdcRow->addWidget(makeLabel(QStringLiteral("串口"), 11, QFont::Normal, Role::Muted,
+                                m_cdcControls));
+    m_serialPortCombo = new QComboBox(m_cdcControls);
+    m_serialPortCombo->setMinimumWidth(200);
+    m_serialPortCombo->setFixedHeight(32);
+    m_serialPortCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_serialPortCombo->setMinimumContentsLength(18);
+    m_serialPortCombo->setToolTip(QStringLiteral("选择 USB CDC 虚拟串口，默认 115200 8N1"));
+    cdcRow->addWidget(m_serialPortCombo);
+
+    m_refreshPortsButton = new PillButton(QStringLiteral("刷新"), QStringLiteral("refresh"),
+                                          m_cdcControls);
+    m_refreshPortsButton->setVariant(PillButton::Variant::Outline);
+    m_refreshPortsButton->setPill(false);
+    m_refreshPortsButton->setTextPixelSize(11);
+    m_refreshPortsButton->setIconSize(13);
+    m_refreshPortsButton->setFixedHeight(32);
+    m_refreshPortsButton->setMinimumWidth(70);
+    connect(m_refreshPortsButton, &QAbstractButton::clicked, this,
+            &ChargeProtocolPage::refreshSerialPorts);
+    cdcRow->addWidget(m_refreshPortsButton);
+    row->addWidget(m_cdcControls);
 
     m_connectButton = new PillButton(QStringLiteral("连接设备"), QStringLiteral("zap"), card);
     m_connectButton->setVariant(PillButton::Variant::Primary);
@@ -310,7 +400,7 @@ QWidget *ChargeProtocolPage::buildConnectionBar(QWidget *parent)
     m_connectButton->setFixedHeight(36);
     m_connectButton->setMinimumWidth(112);
     connect(m_connectButton, &QAbstractButton::clicked, this, [this]() {
-        if (m_client)
+        if (hasClient())
             disconnectDevice();
         else
             connectDevice();
@@ -363,23 +453,28 @@ QWidget *ChargeProtocolPage::buildProtocolTab()
     scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     scroll->setFocusPolicy(Qt::NoFocus);
     scroll->viewport()->setAutoFillBackground(false);
+    m_protocolScroll = scroll;
 
     auto *content = new QWidget(scroll);
-    auto *row = new QHBoxLayout(content);
-    row->setContentsMargins(0, 0, 4, 4);
-    row->setSpacing(14);
+    m_protocolGrid = new QGridLayout(content);
+    m_protocolGrid->setContentsMargins(0, 0, 4, 4);
+    m_protocolGrid->setHorizontalSpacing(14);
+    m_protocolGrid->setVerticalSpacing(12);
 
-    row->addWidget(buildProtocolListCard(content), 1);
+    auto *listCard = buildProtocolListCard(content);
+    m_protocolGrid->addWidget(listCard, 0, 0);
 
-    auto *rightPane = new QWidget(content);
-    rightPane->setFixedWidth(368);
-    auto *rightLayout = new QVBoxLayout(rightPane);
+    m_protocolRightPane = new QWidget(content);
+    auto *rightLayout = new QVBoxLayout(m_protocolRightPane);
     rightLayout->setContentsMargins(0, 0, 0, 0);
     rightLayout->setSpacing(12);
-    rightLayout->addWidget(buildParameterCard(rightPane));
-    rightLayout->addWidget(buildCustomCard(rightPane));
-    rightLayout->addWidget(buildPreviewCard(rightPane), 1);
-    row->addWidget(rightPane);
+    rightLayout->addWidget(buildParameterCard(m_protocolRightPane));
+    rightLayout->addWidget(buildCustomCard(m_protocolRightPane));
+    rightLayout->addWidget(buildPreviewCard(m_protocolRightPane), 1);
+    m_protocolGrid->addWidget(m_protocolRightPane, 0, 1);
+    m_protocolGrid->setColumnStretch(0, 1);
+    m_protocolGrid->setColumnStretch(1, 0);
+    m_protocolRightPane->setFixedWidth(368);
 
     scroll->setWidget(content);
     return scroll;
@@ -485,9 +580,10 @@ QWidget *ChargeProtocolPage::buildProtocolListCard(QWidget *parent)
                         0, 6, 1, 6);
     addSection(QStringLiteral("端口识别"), portGrid);
 
-    auto *hint = makeLabel(QStringLiteral("命令通过 USB3 EP3 文本通道发送，设备回显可在“运行日志”中查看。"),
+    auto *hint = makeLabel(QStringLiteral("命令通过 USB CDC 虚拟串口发送，设备回显可在“运行日志”中查看。"),
                            11, QFont::Normal, Role::Faint, card);
     hint->setWordWrap(true);
+    m_transportHintLabel = hint;
     card->body()->addWidget(hint);
 
     return card;
@@ -759,8 +855,7 @@ QWidget *ChargeProtocolPage::buildWaveTab()
     m_plot->setPeriodMs(5);
     m_plot->setToolTip(
         QStringLiteral("选中 X 轴或 Y 轴后，按住 Ctrl 滚动滚轮缩放所选轴 · 双击重置缩放"));
-    m_plot->setPlaceholder(
-        QStringLiteral("选择上方的波形分组开始采集\n通过 USB3 EP3 实时接收 200 Hz 采样数据"));
+    m_plot->setPlaceholder(wavePlaceholder());
     connect(m_plot, &ChargeWavePlot::zoomChanged, this, &ChargeProtocolPage::updateZoomUi);
     connect(m_zoomXAxisButton, &QAbstractButton::clicked, this, [this]() { selectZoomAxis(false); });
     connect(m_zoomYAxisButton, &QAbstractButton::clicked, this, [this]() { selectZoomAxis(true); });
@@ -934,7 +1029,7 @@ QWidget *ChargeProtocolPage::buildLogTab()
     m_logView->setMaximumBlockCount(2000);
     m_logView->setFont(uiFont(12));
     m_logView->setLineWrapMode(QPlainTextEdit::NoWrap);
-    m_logView->setPlaceholderText(QStringLiteral("连接 USB3 设备后，这里显示设备日志与命令回显"));
+    m_logView->setPlaceholderText(QStringLiteral("连接 CDC 虚拟串口后，这里显示设备日志与命令回显"));
     card->body()->addWidget(m_logView, 1);
 
     layout->addWidget(card, 1);
@@ -1025,7 +1120,9 @@ void ChargeProtocolPage::refreshTheme()
     }
 
     if (m_deviceBadge) {
-        m_deviceBadge->setPixmap(icons::pixmap(QStringLiteral("zap"), palette.accent, 19));
+        const QString iconName = m_mode == Mode::Cdc ? QStringLiteral("plug")
+                                                     : QStringLiteral("zap");
+        m_deviceBadge->setPixmap(icons::pixmap(iconName, palette.accent, 19));
         m_deviceBadge->setStyleSheet(
             QStringLiteral("QLabel { background-color: %1; border-radius: 10px; }")
                 .arg(palette.accentSoft.name(QColor::HexArgb)));
@@ -1239,6 +1336,10 @@ void ChargeProtocolPage::applyConnectedUi()
 {
     if (m_deviceIndex)
         m_deviceIndex->setEnabled(false);
+    if (m_serialPortCombo)
+        m_serialPortCombo->setEnabled(false);
+    if (m_refreshPortsButton)
+        m_refreshPortsButton->setEnabled(false);
     if (m_connectButton) {
         m_connectButton->setText(QStringLiteral("断开设备"));
         m_connectButton->setIconName(QStringLiteral("close"));
@@ -1250,8 +1351,14 @@ void ChargeProtocolPage::applyConnectedUi()
 
 void ChargeProtocolPage::applyDisconnectedUi(bool keepStatus)
 {
+    const bool hasPort = m_serialPortCombo && m_serialPortCombo->count() > 0
+                         && !m_serialPortCombo->currentData().toString().isEmpty();
     if (m_deviceIndex)
-        m_deviceIndex->setEnabled(true);
+        m_deviceIndex->setEnabled(m_mode == Mode::Usb3);
+    if (m_serialPortCombo)
+        m_serialPortCombo->setEnabled(m_mode == Mode::Cdc && hasPort);
+    if (m_refreshPortsButton)
+        m_refreshPortsButton->setEnabled(m_mode == Mode::Cdc);
     if (m_connectButton) {
         m_connectButton->setText(QStringLiteral("连接设备"));
         m_connectButton->setIconName(QStringLiteral("zap"));
@@ -1268,8 +1375,7 @@ void ChargeProtocolPage::applyDisconnectedUi(bool keepStatus)
         m_plot->setChannels(QStringList());
         m_plot->clearData();
         m_plot->setPeriodMs(5);
-        m_plot->setPlaceholder(
-            QStringLiteral("选择上方的波形分组开始采集\n通过 USB3 EP3 实时接收 200 Hz 采样数据"));
+        m_plot->setPlaceholder(wavePlaceholder());
     }
     updateChannelWidgets();
     resetWaveStats();
@@ -1285,30 +1391,276 @@ void ChargeProtocolPage::applyDisconnectedUi(bool keepStatus)
     updateStatusColor();
 }
 
+void ChargeProtocolPage::selectMode(Mode mode)
+{
+    if (hasClient())
+        disconnectDevice();
+
+    if (mode == m_mode) {
+        updateModeUi();
+        return;
+    }
+    m_mode = mode;
+    if (m_mode == Mode::Cdc)
+        refreshSerialPorts();
+    applyDisconnectedUi(false);
+    updateModeUi();
+    appendLog(QStringLiteral("[模式] 已切换到 %1\n").arg(modeName()));
+}
+
+bool ChargeProtocolPage::hasClient() const
+{
+    return (m_usb3Client != nullptr) || (m_cdcClient != nullptr);
+}
+
+bool ChargeProtocolPage::isClientOpen() const
+{
+    if (m_cdcClient)
+        return m_cdcClient->isOpen();
+    if (m_usb3Client)
+        return m_usb3Client->isOpen();
+    return false;
+}
+
+bool ChargeProtocolPage::sendClientCommand(const QByteArray &data)
+{
+    if (m_cdcClient)
+        return m_cdcClient->sendCommand(data);
+    if (m_usb3Client)
+        return m_usb3Client->sendCommand(data);
+    return false;
+}
+
+QString ChargeProtocolPage::modeName() const
+{
+    return m_mode == Mode::Cdc ? QStringLiteral("CDC 串口") : QStringLiteral("USB3 设备");
+}
+
+QString ChargeProtocolPage::linkName() const
+{
+    return m_mode == Mode::Cdc ? QStringLiteral("CDC 虚拟串口") : QStringLiteral("USB3 EP3");
+}
+
+QString ChargeProtocolPage::notConnectedHint() const
+{
+    return m_mode == Mode::Cdc ? QStringLiteral("请先连接 CDC 虚拟串口")
+                               : QStringLiteral("请先连接 USB3 设备");
+}
+
+QString ChargeProtocolPage::wavePlaceholder() const
+{
+    return QStringLiteral("选择上方的波形分组开始采集\n通过 %1 实时接收 200 Hz 采样数据")
+        .arg(linkName());
+}
+
+void ChargeProtocolPage::updateModeUi()
+{
+    for (int i = 0; i < m_modeNav.size(); ++i)
+        m_modeNav[i]->setActive(i == int(m_mode));
+
+    if (m_deviceTitle)
+        m_deviceTitle->setText(m_mode == Mode::Cdc ? QStringLiteral("CDC 虚拟串口")
+                                                   : QStringLiteral("USB3 协议设备"));
+    if (m_usb3Controls)
+        m_usb3Controls->setVisible(m_mode == Mode::Usb3);
+    if (m_cdcControls)
+        m_cdcControls->setVisible(m_mode == Mode::Cdc);
+    if (m_transportHintLabel) {
+        m_transportHintLabel->setText(
+            m_mode == Mode::Cdc
+                ? QStringLiteral("命令通过 USB CDC 虚拟串口发送，设备回显可在“运行日志”中查看。")
+                : QStringLiteral("命令通过 USB3 EP3 文本通道发送，设备回显可在“运行日志”中查看。"));
+    }
+    if (m_logView) {
+        m_logView->setPlaceholderText(
+            m_mode == Mode::Cdc
+                ? QStringLiteral("连接 CDC 虚拟串口后，这里显示设备日志与命令回显")
+                : QStringLiteral("连接 USB3 设备后，这里显示设备日志与命令回显"));
+    }
+    if (m_plot && !m_waveRunning)
+        m_plot->setPlaceholder(wavePlaceholder());
+    if (m_deviceBadge) {
+        const Palette &palette = Theme::instance().palette();
+        const QString iconName = m_mode == Mode::Cdc ? QStringLiteral("plug")
+                                                     : QStringLiteral("zap");
+        m_deviceBadge->setPixmap(icons::pixmap(iconName, palette.accent, 19));
+    }
+}
+
+void ChargeProtocolPage::refreshSerialPorts()
+{
+    if (!m_serialPortCombo || hasClient())
+        return;
+
+    const QString previous = m_serialPortCombo->currentData().toString();
+    QList<QSerialPortInfo> ports = QSerialPortInfo::availablePorts();
+    auto isTarget = [](const QSerialPortInfo &info) {
+        return info.hasVendorIdentifier() && info.hasProductIdentifier()
+               && info.vendorIdentifier() == 0x1A86 && info.productIdentifier() == 0xFE0C;
+    };
+    std::sort(ports.begin(), ports.end(), [&isTarget](const QSerialPortInfo &a,
+                                                      const QSerialPortInfo &b) {
+        const bool targetA = isTarget(a);
+        const bool targetB = isTarget(b);
+        if (targetA != targetB)
+            return targetA;
+        const int cmp = a.portName().compare(b.portName(), Qt::CaseInsensitive);
+        if (cmp != 0)
+            return cmp < 0;
+        return a.systemLocation() < b.systemLocation();
+    });
+
+    QSignalBlocker blocker(m_serialPortCombo);
+    m_serialPortCombo->clear();
+    int previousIndex = -1;
+    int targetIndex = -1;
+    for (const QSerialPortInfo &info : ports) {
+        const QString port = info.portName();
+        const QString desc = info.description().trimmed();
+        QString label = port;
+        if (isTarget(info)) {
+            label = QStringLiteral("%1 · CH32H417 CDC").arg(port);
+            if (targetIndex < 0)
+                targetIndex = m_serialPortCombo->count();
+        } else if (!desc.isEmpty()) {
+            label = desc.contains(port, Qt::CaseInsensitive)
+                        ? desc
+                        : QStringLiteral("%1 · %2").arg(port, desc);
+        }
+        if (port == previous)
+            previousIndex = m_serialPortCombo->count();
+        m_serialPortCombo->addItem(label, port);
+
+        QString tip = port;
+        if (!desc.isEmpty())
+            tip += QStringLiteral(" · %1").arg(desc);
+        if (info.hasVendorIdentifier() && info.hasProductIdentifier()) {
+            tip += QStringLiteral(" · VID:PID %1:%2")
+                       .arg(info.vendorIdentifier(), 4, 16, QLatin1Char('0'))
+                       .arg(info.productIdentifier(), 4, 16, QLatin1Char('0'));
+        }
+        m_serialPortCombo->setItemData(m_serialPortCombo->count() - 1, tip.toUpper(),
+                                       Qt::ToolTipRole);
+    }
+
+    if (m_serialPortCombo->count() == 0) {
+        m_serialPortCombo->addItem(QStringLiteral("未检测到串口，点击刷新"), QString());
+        m_serialPortCombo->setEnabled(false);
+        m_serialPortCombo->setToolTip(QStringLiteral("请确认 CH32H417 CDC 已枚举为 COM 口后点击刷新"));
+        return;
+    }
+
+    const int select = previousIndex >= 0 ? previousIndex : (targetIndex >= 0 ? targetIndex : 0);
+    m_serialPortCombo->setCurrentIndex(select);
+    m_serialPortCombo->setEnabled(m_mode == Mode::Cdc);
+    m_serialPortCombo->setToolTip(QStringLiteral("选择 USB CDC 虚拟串口，固定 115200 8N1"));
+}
+
+bool ChargeProtocolPage::eventFilter(QObject *watched, QEvent *event)
+{
+    if (m_protocolScroll && watched == m_protocolScroll->viewport()
+        && event->type() == QEvent::Resize) {
+        updateProtocolLayout();
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void ChargeProtocolPage::updateProtocolLayout()
+{
+    if (!m_protocolGrid || !m_protocolScroll || !m_protocolRightPane)
+        return;
+
+    const int width = m_protocolScroll->viewport()->width();
+    if (width <= 0)
+        return;
+
+    const int layoutMode = width >= 940 ? 1 : 0;
+    if (layoutMode == m_protocolLayoutMode)
+        return;
+    m_protocolLayoutMode = layoutMode;
+
+    m_protocolGrid->removeWidget(m_protocolRightPane);
+    if (layoutMode == 1) {
+        m_protocolGrid->addWidget(m_protocolRightPane, 0, 1);
+        m_protocolRightPane->setFixedWidth(368);
+    } else {
+        m_protocolGrid->addWidget(m_protocolRightPane, 1, 0);
+        m_protocolRightPane->setMinimumWidth(0);
+        m_protocolRightPane->setMaximumWidth(QWIDGETSIZE_MAX);
+    }
+    m_protocolGrid->setColumnStretch(0, 1);
+    m_protocolGrid->setColumnStretch(1, 0);
+    m_protocolRightPane->updateGeometry();
+}
+
 void ChargeProtocolPage::connectDevice()
 {
-    if (m_client)
+    if (hasClient())
         return;
+
+    QString cdcPort;
+    if (m_mode == Mode::Cdc) {
+        cdcPort = m_serialPortCombo ? m_serialPortCombo->currentData().toString() : QString();
+        if (cdcPort.isEmpty()) {
+            m_statusError = true;
+            m_statusText = QStringLiteral("未检测到可用串口，请点击刷新");
+            updateStatusColor();
+            appendLog(QStringLiteral("[CDC] 未检测到可用串口，请检查设备连接后点击刷新\n"));
+            return;
+        }
+    }
 
     m_statusError = false;
     m_connecting = true;
-    m_statusText = QStringLiteral("正在连接设备 #%1 ...").arg(m_deviceIndex->value());
+    m_statusText = m_mode == Mode::Cdc
+                       ? QStringLiteral("正在连接 %1 ...").arg(cdcPort)
+                       : QStringLiteral("正在连接设备 #%1 ...").arg(m_deviceIndex->value());
     updateStatusColor();
     if (m_deviceIndex)
         m_deviceIndex->setEnabled(false);
+    if (m_serialPortCombo)
+        m_serialPortCombo->setEnabled(false);
+    if (m_refreshPortsButton)
+        m_refreshPortsButton->setEnabled(false);
     if (m_connectButton)
         m_connectButton->setEnabled(false);
 
+    if (m_mode == Mode::Cdc) {
+        auto *client = new ChargeCdcClient(cdcPort, this);
+        m_cdcClient = client;
+        connect(client, &ChargeCdcClient::deviceOpened, this, &ChargeProtocolPage::onDeviceOpened);
+        connect(client, &ChargeCdcClient::logText, this, &ChargeProtocolPage::onLogText);
+        connect(client, &ChargeCdcClient::waveBatch, this, &ChargeProtocolPage::onWaveBatch);
+        connect(client, &ChargeCdcClient::errorOccurred, this, &ChargeProtocolPage::onError);
+        connect(client, &QThread::finished, this, [this, client]() {
+            if (m_cdcClient != client)
+                return;
+            m_cdcClient = nullptr;
+            client->deleteLater();
+            if (m_connected) {
+                m_connected = false;
+                m_connecting = false;
+                appendLog(QStringLiteral("[CDC] 连接已断开\n"));
+                applyDisconnectedUi(false);
+            } else {
+                m_connecting = false;
+                applyDisconnectedUi(true);
+            }
+        });
+        client->start();
+        return;
+    }
+
     auto *client = new ChargeUsb3Client(m_deviceIndex->value(), this);
-    m_client = client;
+    m_usb3Client = client;
     connect(client, &ChargeUsb3Client::deviceOpened, this, &ChargeProtocolPage::onDeviceOpened);
     connect(client, &ChargeUsb3Client::logText, this, &ChargeProtocolPage::onLogText);
     connect(client, &ChargeUsb3Client::waveBatch, this, &ChargeProtocolPage::onWaveBatch);
     connect(client, &ChargeUsb3Client::errorOccurred, this, &ChargeProtocolPage::onError);
     connect(client, &QThread::finished, this, [this, client]() {
-        if (m_client != client)
+        if (m_usb3Client != client)
             return;
-        m_client = nullptr;
+        m_usb3Client = nullptr;
         client->deleteLater();
         if (m_connected) {
             m_connected = false;
@@ -1325,11 +1677,31 @@ void ChargeProtocolPage::connectDevice()
 
 void ChargeProtocolPage::disconnectDevice()
 {
-    if (!m_client)
+    if (m_cdcClient) {
+        ChargeCdcClient *client = m_cdcClient;
+        m_cdcClient = nullptr;
+        m_connected = false;
+        m_connecting = false;
+        client->disconnect(this);
+        if (client->isOpen())
+            client->sendCommand(QByteArrayLiteral("wave off\n"));
+        client->requestStop();
+        if (!client->wait(1500)) {
+            client->terminate();
+            client->wait(500);
+        }
+        delete client;
+
+        appendLog(QStringLiteral("[CDC] 已断开\n"));
+        applyDisconnectedUi(false);
+        return;
+    }
+
+    if (!m_usb3Client)
         return;
 
-    ChargeUsb3Client *client = m_client;
-    m_client = nullptr;
+    ChargeUsb3Client *client = m_usb3Client;
+    m_usb3Client = nullptr;
     m_connected = false;
     m_connecting = false;
     client->disconnect(this);
@@ -1352,13 +1724,13 @@ bool ChargeProtocolPage::sendCommandLine(const QString &line)
     if (trimmed.isEmpty())
         return false;
 
-    if (!m_client || !m_client->isOpen()) {
-        appendLog(QStringLiteral("[未连接] 请先连接 USB3 设备\n"));
+    if (!isClientOpen()) {
+        appendLog(QStringLiteral("[未连接] %1\n").arg(notConnectedHint()));
         return false;
     }
 
     appendLog(QStringLiteral("> %1\n").arg(trimmed));
-    const bool queued = m_client->sendCommand((trimmed + QLatin1Char('\n')).toUtf8());
+    const bool queued = sendClientCommand((trimmed + QLatin1Char('\n')).toUtf8());
     if (!queued)
         appendLog(QStringLiteral("[错误] 命令发送失败（设备未就绪或发送队列已满）\n"));
     return queued;
@@ -1374,8 +1746,8 @@ void ChargeProtocolPage::sendCustomCommand()
 
 void ChargeProtocolPage::setWaveGroup(int group)
 {
-    if (!m_client || !m_client->isOpen()) {
-        appendLog(QStringLiteral("[未连接] 请先连接 USB3 设备\n"));
+    if (!isClientOpen()) {
+        appendLog(QStringLiteral("[未连接] %1\n").arg(notConnectedHint()));
         return;
     }
     if (group < kWaveGroupVbus || group > kWaveGroupDpdm)
@@ -1417,7 +1789,7 @@ void ChargeProtocolPage::stopWave()
     m_waveRunning = false;
     m_hasSeq = false;
     updateGroupButtons();
-    if (m_client && m_client->isOpen())
+    if (isClientOpen())
         sendCommandLine(QStringLiteral("wave off"));
     if (m_plot && m_plot->sampleCount() == 0)
         m_plot->setPlaceholder(QStringLiteral("波形已停止"));
@@ -1429,14 +1801,19 @@ void ChargeProtocolPage::onDeviceOpened(const QString &libraryName)
     m_connected = true;
     m_connecting = false;
     m_statusError = false;
-    m_statusText = QStringLiteral("已连接 · %1 · 设备 #%2")
-                       .arg(libraryName)
-                       .arg(m_deviceIndex->value());
-    appendLog(QStringLiteral("[USB3] 已连接 %1（设备 #%2）\n")
-                  .arg(libraryName)
-                  .arg(m_deviceIndex->value()));
-    if (m_client)
-        m_client->sendCommand(QByteArrayLiteral("wave off\n"));
+    if (m_mode == Mode::Cdc) {
+        m_statusText = QStringLiteral("已连接 · %1 · 115200 8N1").arg(libraryName);
+        appendLog(QStringLiteral("[CDC] 已连接 %1（115200 8N1）\n").arg(libraryName));
+    } else {
+        m_statusText = QStringLiteral("已连接 · %1 · 设备 #%2")
+                           .arg(libraryName)
+                           .arg(m_deviceIndex->value());
+        appendLog(QStringLiteral("[USB3] 已连接 %1（设备 #%2）\n")
+                      .arg(libraryName)
+                      .arg(m_deviceIndex->value()));
+    }
+    if (isClientOpen())
+        sendClientCommand(QByteArrayLiteral("wave off\n"));
     applyConnectedUi();
     updateStatusColor();
 }
