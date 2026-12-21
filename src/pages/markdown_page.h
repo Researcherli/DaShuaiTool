@@ -29,6 +29,9 @@ public:
     void openFile(const QString &path);
     void openFolder(const QString &path);
 
+    /// 有未保存修改时询问保存；返回 false 表示用户取消
+    bool maybeSave();
+
 private:
     void build();
     QWidget *buildExplorer();
@@ -46,6 +49,7 @@ private:
     void refreshExplorerIcons();
     void selectTreeFile();
     void loadFile(const QString &path, bool remember = true);
+    bool saveFile();
     void chooseFile();
     void chooseFolder();
     void restoreSession();
@@ -55,6 +59,7 @@ private:
     void refreshTheme();
     void applyEditorStyle();
     void updateStats();
+    void updateEditorState();
     void toggleView();
     void exportPdf();
     QString buildStyleSheet() const;
@@ -64,6 +69,7 @@ private:
     WebView *m_preview = nullptr;
     QStackedWidget *m_stack = nullptr;
     PillButton *m_toggle = nullptr;
+    PillButton *m_saveButton = nullptr;
     QLabel *m_stats = nullptr;
     QLabel *m_viewLabel = nullptr;
 
@@ -85,13 +91,18 @@ private:
     QLabel *m_folderLabel = nullptr;
     QLabel *m_emptyHint = nullptr;
     QTreeWidget *m_tree = nullptr;
+    IconButton *m_refreshFolderButton = nullptr;
     IconButton *m_openFolderButton = nullptr;
     IconButton *m_openFileButton = nullptr;
 
     QString m_folder;
     QString m_file;
+    QString m_savedText;
     bool m_rendering = false;
     bool m_previewMode = false;
+    bool m_dirty = false;
+    bool m_loading = false;
+    bool m_crlf = false;
 };
 
 } // namespace dsto

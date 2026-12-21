@@ -22,6 +22,7 @@ public:
 
     void setHtml(const QString &html);
     void setBackgroundColor(const QColor &color);
+    bool isReady() const { return m_ready; }
 
     /// 把当前页面导出为 PDF（Chromium 打印，保留预览排版）
     void exportPdf(const QString &path);

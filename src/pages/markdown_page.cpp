@@ -11,16 +11,21 @@
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QKeySequence>
 #include <QLabel>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QScrollBar>
+#include <QShortcut>
 #include <QStackedWidget>
 #include <QTextStream>
 #include <QTimer>
@@ -38,70 +43,138 @@ QString escapeHtml(const QString &text)
     out.replace(QLatin1Char('&'), QStringLiteral("&amp;"));
     out.replace(QLatin1Char('<'), QStringLiteral("&lt;"));
     out.replace(QLatin1Char('>'), QStringLiteral("&gt;"));
+    out.replace(QLatin1Char('"'), QStringLiteral("&quot;"));
     return out;
 }
 
-/// 行内语法：`代码`、**粗体**、*斜体*、[文字](链接)
+/// 行内语法：`代码`、**粗体**、*斜体*、~~删除线~~、[文字](链接)、![图片](地址)
 QString inlineHtml(QString text)
 {
     text = escapeHtml(text);
 
     // 行内代码先占位，避免内部内容被后续规则处理
     QStringList codes;
-    QRegularExpression codeRe(QStringLiteral("`([^`]+)`"));
+    QRegularExpression codeRe(QStringLiteral("`+([^`]+)`+"));
     auto codeIt = codeRe.globalMatch(text);
     QString result;
     int last = 0;
     while (codeIt.hasNext()) {
         const auto match = codeIt.next();
         result += text.mid(last, match.capturedStart() - last);
-        result += QStringLiteral("\x01%1\x01").arg(codes.size());
+        result += QStringLiteral("\x01%1\x02").arg(codes.size());
         codes << match.captured(1);
         last = match.capturedEnd();
     }
     result += text.mid(last);
     text = result;
 
-    text.replace(QRegularExpression(QStringLiteral("\\*\\*([^*]+)\\*\\*")),
-                 QStringLiteral("<b>\\1</b>"));
-    text.replace(QRegularExpression(QStringLiteral("\\*([^*]+)\\*")), QStringLiteral("<i>\\1</i>"));
-    text.replace(QRegularExpression(QStringLiteral("\\[([^\\]]+)\\]\\(([^)]+)\\)")),
-                 QStringLiteral("<a href=\"\\2\">\\1</a>"));
+    text.replace(QRegularExpression(QStringLiteral("!\\[([^\\]]*)\\]\\(([^)\\s]+)\\)")),
+                 QStringLiteral("<img src=\"\\2\" alt=\"\\1\">"));
+    text.replace(QRegularExpression(QStringLiteral("\\[([^\\]]+)\\]\\(([^)\\s]+)\\)")),
+                 QStringLiteral("<a href=\"\\2\" target=\"_blank\" rel=\"noreferrer\">\\1</a>"));
+    text.replace(QRegularExpression(QStringLiteral("\\*\\*([^*\\n]+)\\*\\*")),
+                 QStringLiteral("<strong>\\1</strong>"));
+    text.replace(QRegularExpression(QStringLiteral("__([^_\\n]+)__")),
+                 QStringLiteral("<strong>\\1</strong>"));
+    text.replace(QRegularExpression(QStringLiteral("~~([^~\\n]+)~~")),
+                 QStringLiteral("<del>\\1</del>"));
+    text.replace(QRegularExpression(QStringLiteral("\\*([^*\\n]+)\\*")),
+                 QStringLiteral("<em>\\1</em>"));
 
     for (int i = 0; i < codes.size(); ++i)
-        text.replace(QStringLiteral("\x01%1\x01").arg(i),
+        text.replace(QStringLiteral("\x01%1\x02").arg(i),
                      QStringLiteral("<code>%1</code>").arg(codes.at(i)));
 
     return text;
 }
 
-/// 极简 Markdown → HTML：只覆盖常用语法，输出稳定的标签结构方便套样式
+/// 轻量 Markdown → HTML：覆盖标题、列表/任务列表、引用、表格、代码块与常用行内语法
 QString markdownToHtml(const QString &markdown)
 {
-    const QStringList lines = markdown.split(QLatin1Char('\n'));
+    QString normalized = markdown;
+    normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    normalized.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    const QStringList lines = normalized.split(QLatin1Char('\n'));
     QString html;
+
+    static const QRegularExpression orderedRe(QStringLiteral("^(\\d+)[.)]\\s+(.*)$"));
+    static const QRegularExpression hrRe(
+        QStringLiteral("^(?:-\\s*){3,}$|^(?:\\*\\s*){3,}$|^(?:_\\s*){3,}$"));
+    static const QRegularExpression tableSepRe(
+        QStringLiteral("^\\|?\\s*:?-{3,}:?\\s*(\\|\\s*:?-{3,}:?\\s*)*\\|?$"));
+
+    auto isHeading = [](const QString &t) {
+        int level = 0;
+        while (level < t.size() && t.at(level) == QLatin1Char('#'))
+            ++level;
+        return level >= 1 && level <= 6 && level < t.size()
+               && t.at(level) == QLatin1Char(' ');
+    };
+    auto isHr = [](const QString &t) { return hrRe.match(t).hasMatch(); };
+    auto isTableSep = [](const QString &t) {
+        return t.contains(QLatin1Char('|')) && tableSepRe.match(t).hasMatch();
+    };
+    auto isTableStart = [&](int index) {
+        if (index + 1 >= lines.size())
+            return false;
+        const QString cur = lines.at(index).trimmed();
+        return cur.contains(QLatin1Char('|')) && isTableSep(lines.at(index + 1).trimmed());
+    };
+    auto matchListItem = [](const QString &t, QString *tag, QString *content) {
+        if (t.startsWith(QStringLiteral("- ")) || t.startsWith(QStringLiteral("* "))
+            || t.startsWith(QStringLiteral("+ "))) {
+            *tag = QStringLiteral("ul");
+            *content = t.mid(2);
+            return true;
+        }
+        const auto match = orderedRe.match(t);
+        if (match.hasMatch()) {
+            *tag = QStringLiteral("ol");
+            *content = match.captured(2);
+            return true;
+        }
+        return false;
+    };
+    auto splitTableRow = [](const QString &row) {
+        QString inner = row.trimmed();
+        if (inner.startsWith(QLatin1Char('|')))
+            inner.remove(0, 1);
+        if (inner.endsWith(QLatin1Char('|')))
+            inner.chop(1);
+        QStringList parts = inner.split(QLatin1Char('|'));
+        for (QString &part : parts)
+            part = part.trimmed();
+        return parts;
+    };
 
     bool inCode = false;
     QString codeBuffer;
+    QString codeLang;
     bool inList = false;
+    QString listTag;
 
     auto closeList = [&]() {
         if (inList) {
-            html += QStringLiteral("</ul>");
+            html += QStringLiteral("</%1>").arg(listTag);
             inList = false;
+            listTag.clear();
         }
     };
 
     auto emitCode = [&]() {
-        html += QStringLiteral("<pre><code>%1</code></pre>").arg(escapeHtml(codeBuffer));
+        const QString cls =
+            codeLang.isEmpty()
+                ? QString()
+                : QStringLiteral(" class=\"language-%1\"").arg(escapeHtml(codeLang));
+        html += QStringLiteral("<pre><code%1>%2</code></pre>").arg(cls, escapeHtml(codeBuffer));
         codeBuffer.clear();
+        codeLang.clear();
     };
 
     for (int i = 0; i < lines.size(); ++i) {
         const QString line = lines.at(i);
         const QString trimmed = line.trimmed();
 
-        // 代码块
         if (trimmed.startsWith(QStringLiteral("```"))) {
             if (inCode) {
                 emitCode();
@@ -109,6 +182,7 @@ QString markdownToHtml(const QString &markdown)
             } else {
                 closeList();
                 inCode = true;
+                codeLang = trimmed.mid(3).trimmed().section(QLatin1Char(' '), 0, 0);
             }
             continue;
         }
@@ -122,95 +196,138 @@ QString markdownToHtml(const QString &markdown)
             continue;
         }
 
-        // 分隔线
-        if (trimmed == QStringLiteral("---") || trimmed == QStringLiteral("***")) {
+        if (isHr(trimmed)) {
             closeList();
             html += QStringLiteral("<hr>");
             continue;
         }
 
-        // 标题
-        if (trimmed.startsWith(QLatin1Char('#'))) {
+        if (isHeading(trimmed)) {
+            closeList();
             int level = 0;
             while (level < trimmed.size() && trimmed.at(level) == QLatin1Char('#'))
                 ++level;
-            if (level <= 6 && level < trimmed.size() && trimmed.at(level) == QLatin1Char(' ')) {
-                closeList();
-                const QString title = trimmed.mid(level + 1).trimmed();
-                html += QStringLiteral("<h%1>%2</h%1>").arg(level).arg(inlineHtml(title));
-                continue;
-            }
+            level = qMin(level, 6);
+            html += QStringLiteral("<h%1>%2</h%1>")
+                        .arg(level)
+                        .arg(inlineHtml(trimmed.mid(level + 1).trimmed()));
+            continue;
         }
 
-        // 引用
         if (trimmed.startsWith(QLatin1Char('>'))) {
             closeList();
-            html += QStringLiteral("<blockquote>%1</blockquote>")
-                        .arg(inlineHtml(trimmed.mid(1).trimmed()));
-            continue;
-        }
-
-        // 无序列表
-        if (trimmed.startsWith(QStringLiteral("- ")) || trimmed.startsWith(QStringLiteral("* "))) {
-            if (!inList) {
-                html += QStringLiteral("<ul>");
-                inList = true;
-            }
-            html += QStringLiteral("<li>%1</li>").arg(inlineHtml(trimmed.mid(2)));
-            continue;
-        }
-
-        // 表格：连续的 | ... | 行
-        if (trimmed.startsWith(QLatin1Char('|')) && trimmed.endsWith(QLatin1Char('|'))) {
-            closeList();
-
-            QStringList rows;
+            QStringList quoted;
             int j = i;
             while (j < lines.size()) {
-                const QString row = lines.at(j).trimmed();
-                if (!row.startsWith(QLatin1Char('|')) || !row.endsWith(QLatin1Char('|')))
+                const QString qt = lines.at(j).trimmed();
+                if (!qt.startsWith(QLatin1Char('>')))
                     break;
-                rows << row;
+                QString content = qt.mid(1);
+                if (content.startsWith(QLatin1Char(' ')))
+                    content.remove(0, 1);
+                quoted << inlineHtml(content);
                 ++j;
             }
+            html += QStringLiteral("<blockquote>%1</blockquote>")
+                        .arg(quoted.join(QStringLiteral("<br>")));
             i = j - 1;
-
-            auto cells = [](const QString &row) {
-                QString inner = row;
-                inner.remove(0, 1);
-                inner.chop(1);
-                QStringList parts = inner.split(QLatin1Char('|'));
-                for (QString &part : parts)
-                    part = part.trimmed();
-                return parts;
-            };
-
-            html += QStringLiteral("<table width=\"100%\">");
-            bool headerDone = false;
-            for (const QString &row : rows) {
-                // 分隔行 | --- | --- |
-                if (row.contains(QStringLiteral("---")))
-                    continue;
-
-                const QStringList parts = cells(row);
-                html += QStringLiteral("<tr>");
-                for (const QString &part : parts) {
-                    if (headerDone) {
-                        html += QStringLiteral("<td>%1</td>").arg(inlineHtml(part));
-                    } else {
-                        html += QStringLiteral("<th>%1</th>").arg(inlineHtml(part));
-                    }
-                }
-                html += QStringLiteral("</tr>");
-                headerDone = true;
-            }
-            html += QStringLiteral("</table>");
             continue;
         }
 
-        // 普通段落
+        QString itemTag;
+        QString itemText;
+        if (matchListItem(trimmed, &itemTag, &itemText)) {
+            if (inList && listTag != itemTag)
+                closeList();
+            if (!inList) {
+                html += QStringLiteral("<%1>").arg(itemTag);
+                inList = true;
+                listTag = itemTag;
+            }
+            bool task = false;
+            bool checked = false;
+            if (itemTag == QStringLiteral("ul") && itemText.size() >= 4
+                && itemText.startsWith(QLatin1Char('[')) && itemText.at(2) == QLatin1Char(']')
+                && itemText.at(3) == QLatin1Char(' ')) {
+                const QChar mark = itemText.at(1).toLower();
+                if (mark == QLatin1Char(' ') || mark == QLatin1Char('x')) {
+                    task = true;
+                    checked = mark == QLatin1Char('x');
+                    itemText = itemText.mid(4);
+                }
+            }
+            if (task) {
+                html += QStringLiteral("<li class=\"task\"><input type=\"checkbox\" disabled%1> %2</li>")
+                            .arg(checked ? QStringLiteral(" checked") : QString(),
+                                 inlineHtml(itemText));
+            } else {
+                html += QStringLiteral("<li>%1</li>").arg(inlineHtml(itemText));
+            }
+            continue;
+        }
+
+        if (isTableStart(i)) {
+            closeList();
+            const QStringList headers = splitTableRow(trimmed);
+            const QStringList seps = splitTableRow(lines.at(i + 1).trimmed());
+            QStringList aligns;
+            for (const QString &sep : seps) {
+                const bool left = sep.startsWith(QLatin1Char(':'));
+                const bool right = sep.endsWith(QLatin1Char(':'));
+                aligns << (left && right ? QStringLiteral("center")
+                                         : right ? QStringLiteral("right")
+                                                 : QStringLiteral("left"));
+            }
+            auto cellAlign = [&aligns](int col) {
+                return col < aligns.size() ? aligns.at(col) : QStringLiteral("left");
+            };
+            html += QStringLiteral("<table><thead><tr>");
+            for (int c = 0; c < headers.size(); ++c) {
+                html += QStringLiteral("<th style=\"text-align:%1\">%2</th>")
+                            .arg(cellAlign(c), inlineHtml(headers.at(c)));
+            }
+            html += QStringLiteral("</tr></thead><tbody>");
+            i += 2;
+            while (i < lines.size()) {
+                const QString row = lines.at(i).trimmed();
+                if (row.isEmpty() || !row.contains(QLatin1Char('|')))
+                    break;
+                const QStringList cells = splitTableRow(row);
+                html += QStringLiteral("<tr>");
+                for (int c = 0; c < headers.size(); ++c) {
+                    const QString cell = c < cells.size() ? cells.at(c) : QString();
+                    html += QStringLiteral("<td style=\"text-align:%1\">%2</td>")
+                                .arg(cellAlign(c), inlineHtml(cell));
+                }
+                html += QStringLiteral("</tr>");
+                ++i;
+            }
+            html += QStringLiteral("</tbody></table>");
+            --i;
+            continue;
+        }
+
+        // 普通段落：连续行合并为一个段落
         closeList();
-        html += QStringLiteral("<p>%1</p>").arg(inlineHtml(trimmed));
+        QStringList paragraph;
+        int j = i;
+        while (j < lines.size()) {
+            const QString cur = lines.at(j).trimmed();
+            if (cur.isEmpty() || cur.startsWith(QStringLiteral("```")) || isHeading(cur)
+                || cur.startsWith(QLatin1Char('>')) || isHr(cur) || isTableStart(j)) {
+                break;
+            }
+            QString itemTagTmp;
+            QString itemTextTmp;
+            if (matchListItem(cur, &itemTagTmp, &itemTextTmp))
+                break;
+            paragraph << inlineHtml(cur);
+            ++j;
+        }
+        if (!paragraph.isEmpty()) {
+            html += QStringLiteral("<p>%1</p>").arg(paragraph.join(QStringLiteral("<br>")));
+            i = j - 1;
+        }
     }
 
     if (inCode)
@@ -331,15 +448,18 @@ void MarkdownPage::build()
     contentLayout->setContentsMargins(metrics.pagePadding, 14, metrics.pagePadding, 24);
     contentLayout->setSpacing(12);
 
-    // 工具栏：左侧切换按钮与状态，右侧操作
+    // 工具栏：左侧切换按钮与文件状态，右侧保存与导出
     auto *toolbar = new QHBoxLayout;
     toolbar->setContentsMargins(4, 0, 4, 0);
     toolbar->setSpacing(10);
 
     m_toggle = new PillButton(QStringLiteral("预览"), QString(), m_editorPage);
+    m_toggle->setVariant(PillButton::Variant::Outline);
     m_toggle->setPill(false);
     m_toggle->setTextPixelSize(12);
     m_toggle->setMinimumWidth(88);
+    m_toggle->setFixedHeight(34);
+    m_toggle->setToolTip(QStringLiteral("在编辑与预览之间切换"));
     connect(m_toggle, &QAbstractButton::clicked, this, &MarkdownPage::toggleView);
     toolbar->addWidget(m_toggle);
 
@@ -354,9 +474,23 @@ void MarkdownPage::build()
     m_stats->setFont(uiFont(11));
     toolbar->addWidget(m_stats);
 
+    m_saveButton = new PillButton(QStringLiteral("保存"), QStringLiteral("check"), m_editorPage);
+    m_saveButton->setVariant(PillButton::Variant::Primary);
+    m_saveButton->setTextPixelSize(12);
+    m_saveButton->setIconSize(14);
+    m_saveButton->setMinimumWidth(86);
+    m_saveButton->setFixedHeight(34);
+    m_saveButton->setToolTip(QStringLiteral("保存当前文件（Ctrl+S）"));
+    connect(m_saveButton, &QAbstractButton::clicked, this, [this]() { saveFile(); });
+    toolbar->addWidget(m_saveButton);
+
     auto *exportButton = new PillButton(QStringLiteral("导出 PDF"), QStringLiteral("download"), m_editorPage);
-    exportButton->setVariant(PillButton::Variant::Primary);
+    exportButton->setVariant(PillButton::Variant::Outline);
+    exportButton->setPill(false);
     exportButton->setTextPixelSize(12);
+    exportButton->setIconSize(14);
+    exportButton->setFixedHeight(34);
+    exportButton->setMinimumWidth(104);
     connect(exportButton, &QAbstractButton::clicked, this, &MarkdownPage::exportPdf);
     toolbar->addWidget(exportButton);
 
@@ -380,8 +514,14 @@ void MarkdownPage::build()
     m_preview = new WebView(m_stack);
     m_stack->addWidget(m_preview);
     connect(m_preview, &WebView::pdfExported, this, [this](const QString &, bool ok) {
-        if (m_viewLabel)
-            m_viewLabel->setText(ok ? QStringLiteral("已导出 PDF") : QStringLiteral("PDF 导出失败"));
+        if (ok) {
+            if (m_stats)
+                m_stats->setText(QStringLiteral("PDF 已导出"));
+            QTimer::singleShot(2600, this, [this]() { updateStats(); });
+        } else {
+            QMessageBox::warning(this, QStringLiteral("导出失败"),
+                                 QStringLiteral("PDF 导出失败，请确认预览已正常加载。"));
+        }
     });
 
     card->body()->addWidget(m_stack, 1);
@@ -390,7 +530,23 @@ void MarkdownPage::build()
     m_mode->addWidget(m_editorPage);
     m_mode->setCurrentWidget(m_startPage);
 
-    connect(m_editor, &QPlainTextEdit::textChanged, this, &MarkdownPage::scheduleRender);
+    connect(m_editor, &QPlainTextEdit::textChanged, this, [this]() {
+        if (m_loading)
+            return;
+        const bool dirty = m_editor->toPlainText() != m_savedText;
+        if (dirty != m_dirty) {
+            m_dirty = dirty;
+            updateEditorState();
+        }
+        scheduleRender();
+    });
+
+    auto *saveShortcut = new QShortcut(QKeySequence::Save, this);
+    saveShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(saveShortcut, &QShortcut::activated, this, [this]() {
+        if (m_mode && m_mode->currentWidget() == m_editorPage)
+            saveFile();
+    });
 }
 
 void MarkdownPage::toggleView()
@@ -402,13 +558,7 @@ void MarkdownPage::toggleView()
     m_stack->setCurrentWidget(m_previewMode ? static_cast<QWidget *>(m_preview)
                                             : static_cast<QWidget *>(m_editor));
 
-    if (m_toggle) {
-        m_toggle->setText(m_previewMode ? QStringLiteral("编辑") : QStringLiteral("预览"));
-    }
-    if (m_viewLabel) {
-        m_viewLabel->setText(m_previewMode ? QStringLiteral("正在预览")
-                                           : QStringLiteral("正在编辑"));
-    }
+    updateEditorState();
 
     if (m_previewMode)
         render();
@@ -485,10 +635,12 @@ h1 { color: @H1@; font-size: 25px; font-weight: 700; margin: 26px 0 14px; }
 h2 { color: @H2@; font-size: 22px; font-weight: 700; margin: 30px 0 12px; }
 h3 { color: @H3@; font-size: 19px; font-weight: 700; margin: 24px 0 9px; }
 h4 { color: @H4@; font-size: 17px; font-weight: 700; margin: 20px 0 7px; }
-h5, h6 { font-size: 15px; font-weight: 700; margin: 18px 0 6px; }
+h5, h6 { color: @H4@; font-size: 15px; font-weight: 700; margin: 18px 0 6px; }
 p { margin: 11px 0; }
 a { color: @LINK@; text-decoration: none; }
+a:hover { text-decoration: underline; }
 strong { font-weight: 700; }
+del { color: @MUTED@; }
 code {
     font-family: "JetBrains Mono", "LXGW WenKai GB", "LXGW WenKai", "Microsoft YaHei", "Sarasa Mono SC", "Cascadia Mono", Consolas, monospace;
     background: @CODEBG@;
@@ -499,6 +651,7 @@ code {
 }
 pre {
     background: @CODEBG@;
+    border: 1px solid @BORDER@;
     border-radius: 8px;
     padding: 14px 18px;
     overflow-x: auto;
@@ -515,11 +668,13 @@ blockquote {
 }
 ul, ol { margin: 10px 0; padding-left: 26px; }
 li { margin: 4px 0; }
+li.task { list-style: none; margin-left: -20px; }
+li.task input { margin-right: 6px; accent-color: @LINK@; vertical-align: middle; }
 table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 13.5px; }
 th { background: @THEAD@; font-weight: 600; text-align: left; }
 th, td { border: 1px solid @BORDER@; padding: 8px 14px; }
 hr { border: none; border-top: 1px solid @BORDER@; margin: 28px 0; }
-img { max-width: 100%; }
+img { max-width: 100%; border-radius: 8px; }
 )CSS");
 
     css.replace("@BG@", bg);
@@ -550,6 +705,35 @@ void MarkdownPage::updateStats()
     const int chars = text.size();
     const int lines = text.isEmpty() ? 0 : text.count(QLatin1Char('\n')) + 1;
     m_stats->setText(QStringLiteral("%1 字符 · %2 行").arg(chars).arg(lines));
+}
+
+void MarkdownPage::updateEditorState()
+{
+    if (m_toggle)
+        m_toggle->setText(m_previewMode ? QStringLiteral("编辑") : QStringLiteral("预览"));
+
+    if (m_viewLabel) {
+        if (m_file.isEmpty()) {
+            m_viewLabel->setText(QStringLiteral("未打开文件"));
+            m_viewLabel->setToolTip(QString());
+        } else {
+            QStringList parts;
+            parts << QFileInfo(m_file).fileName();
+            if (m_dirty)
+                parts << QStringLiteral("未保存");
+            if (m_previewMode)
+                parts << QStringLiteral("预览");
+            else if (!m_dirty)
+                parts << QStringLiteral("已保存");
+            m_viewLabel->setText(parts.join(QStringLiteral(" · ")));
+            m_viewLabel->setToolTip(m_file);
+        }
+    }
+
+    if (m_saveButton)
+        m_saveButton->setEnabled(m_dirty && !m_file.isEmpty());
+
+    updateStats();
 }
 
 void MarkdownPage::refreshTheme()
@@ -599,7 +783,7 @@ void MarkdownPage::applyEditorStyle()
 
 void MarkdownPage::exportPdf()
 {
-    if (!m_preview)
+    if (!m_preview || !m_editor)
         return;
 
     const QString suggested = m_file.isEmpty()
@@ -610,7 +794,25 @@ void MarkdownPage::exportPdf()
     if (path.isEmpty())
         return;
 
-    m_preview->exportPdf(path);
+    render();
+    if (!m_previewMode)
+        toggleView();
+
+    auto *clock = new QElapsedTimer;
+    clock->start();
+    auto *timer = new QTimer(this);
+    timer->setInterval(60);
+    connect(timer, &QTimer::timeout, this, [this, path, timer, clock]() {
+        const bool ready = m_preview && m_preview->isReady();
+        if (!ready && clock->elapsed() < 4000)
+            return;
+        timer->stop();
+        timer->deleteLater();
+        delete clock;
+        if (m_preview)
+            m_preview->exportPdf(path);
+    });
+    timer->start();
 }
 
 
@@ -632,6 +834,12 @@ QWidget *MarkdownPage::buildExplorer()
     m_explorerTitle->setFont(uiFont(11, QFont::DemiBold));
     header->addWidget(m_explorerTitle);
     header->addStretch(1);
+
+    m_refreshFolderButton = new IconButton(QStringLiteral("refresh"), 28, 15, panel);
+    m_refreshFolderButton->setToolTip(QStringLiteral("刷新文件列表"));
+    m_refreshFolderButton->setEnabled(false);
+    connect(m_refreshFolderButton, &QAbstractButton::clicked, this, &MarkdownPage::refreshTree);
+    header->addWidget(m_refreshFolderButton);
 
     m_openFolderButton = new IconButton(QStringLiteral("folder"), 28, 15, panel);
     m_openFolderButton->setToolTip(QStringLiteral("打开文件夹"));
@@ -690,17 +898,22 @@ void MarkdownPage::refreshTree()
 
     m_tree->clear();
     m_folderLabel->clear();
+    if (m_refreshFolderButton)
+        m_refreshFolderButton->setEnabled(!m_folder.isEmpty());
 
     if (m_folder.isEmpty()) {
         m_tree->hide();
         m_emptyHint->show();
         m_emptyHint->setText(QStringLiteral("打开一个文件夹，这里会列出其中的 Markdown 文件。"));
+        if (m_folderLabel)
+            m_folderLabel->setToolTip(QString());
         return;
     }
 
     addTreeDirectory(nullptr, QDir(m_folder));
     m_tree->expandAll();
     m_folderLabel->setText(QDir(m_folder).dirName());
+    m_folderLabel->setToolTip(m_folder);
 
     if (m_tree->topLevelItemCount() == 0) {
         m_tree->hide();
@@ -824,17 +1037,105 @@ void MarkdownPage::selectTreeFile()
     }
 }
 
+bool MarkdownPage::maybeSave()
+{
+    if (!m_dirty || !m_editor)
+        return true;
+
+    const QString name =
+        m_file.isEmpty() ? QStringLiteral("当前文档") : QFileInfo(m_file).fileName();
+    const QMessageBox::StandardButton choice = QMessageBox::question(
+        this, QStringLiteral("保存修改"),
+        QStringLiteral("“%1” 有未保存的修改，是否保存？").arg(name),
+        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
+    if (choice == QMessageBox::Cancel)
+        return false;
+    if (choice == QMessageBox::Discard) {
+        if (m_editor && !m_file.isEmpty()) {
+            m_loading = true;
+            m_editor->setPlainText(m_savedText);
+            m_loading = false;
+            updateEditorState();
+            render();
+        } else {
+            m_dirty = false;
+            updateEditorState();
+        }
+        return true;
+    }
+    return saveFile();
+}
+
+bool MarkdownPage::saveFile()
+{
+    if (!m_editor)
+        return false;
+
+    if (m_file.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("保存失败"),
+                             QStringLiteral("当前没有打开的文件。"));
+        return false;
+    }
+
+    QSaveFile file(m_file);
+    if (!file.open(QIODevice::WriteOnly)) {
+        QMessageBox::warning(this, QStringLiteral("保存失败"),
+                             QStringLiteral("无法写入文件：\n%1").arg(m_file));
+        return false;
+    }
+
+    const QString text = m_editor->toPlainText();
+    QString output = text;
+    if (m_crlf)
+        output.replace(QStringLiteral("\n"), QStringLiteral("\r\n"));
+    const QByteArray data = output.toUtf8();
+    if (file.write(data) != data.size() || !file.commit()) {
+        QMessageBox::warning(this, QStringLiteral("保存失败"),
+                             QStringLiteral("写入文件失败：\n%1").arg(m_file));
+        return false;
+    }
+
+    m_savedText = text;
+    m_dirty = false;
+    updateEditorState();
+    return true;
+}
+
 void MarkdownPage::loadFile(const QString &path, bool remember)
 {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
+    const QFileInfo pathInfo(path);
+    if (!pathInfo.isFile())
+        return;
+    const QString absolute = pathInfo.absoluteFilePath();
+    if (!m_file.isEmpty() && absolute == m_file) {
+        showEditor();
+        return;
+    }
+    if (!maybeSave())
         return;
 
-    m_file = QFileInfo(path).absoluteFilePath();
-    if (m_editor)
-        m_editor->setPlainText(QString::fromUtf8(file.readAll()));
+    QFile file(absolute);
+    if (!file.open(QIODevice::ReadOnly)) {
+        QMessageBox::warning(this, QStringLiteral("打开失败"),
+                             QStringLiteral("无法读取文件：\n%1").arg(absolute));
+        return;
+    }
 
-    updateStats();
+    const QByteArray raw = file.readAll();
+    m_crlf = raw.contains("\r\n");
+    QString text = QString::fromUtf8(raw);
+    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+
+    m_file = absolute;
+    m_savedText = text;
+    m_dirty = false;
+    m_loading = true;
+    if (m_editor)
+        m_editor->setPlainText(text);
+    m_loading = false;
+
+    updateEditorState();
     render();
     selectTreeFile();
     showEditor();
@@ -852,6 +1153,13 @@ void MarkdownPage::openFile(const QString &path)
         return;
 
     const QString absolute = info.absoluteFilePath();
+    if (!m_file.isEmpty() && absolute == m_file) {
+        showEditor();
+        return;
+    }
+    if (!maybeSave())
+        return;
+
     const QString parent = info.absolutePath();
     const bool inside = !m_folder.isEmpty()
         && absolute.startsWith(m_folder + QLatin1Char('/'), Qt::CaseInsensitive);
@@ -870,7 +1178,29 @@ void MarkdownPage::openFolder(const QString &path)
     if (!info.isDir())
         return;
 
-    m_folder = info.absoluteFilePath();
+    const QString absolute = info.absoluteFilePath();
+    if (absolute == m_folder && !m_file.isEmpty()) {
+        showEditor();
+        return;
+    }
+    if (!maybeSave())
+        return;
+
+    m_folder = absolute;
+    const bool fileInside = !m_file.isEmpty()
+        && m_file.startsWith(m_folder + QLatin1Char('/'), Qt::CaseInsensitive);
+    if (!fileInside) {
+        m_file.clear();
+        m_savedText.clear();
+        m_dirty = false;
+        m_crlf = false;
+        m_loading = true;
+        if (m_editor)
+            m_editor->clear();
+        m_loading = false;
+        updateEditorState();
+        render();
+    }
     refreshTree();
     rememberRecentFolder(m_folder);
     showEditor();
@@ -942,7 +1272,7 @@ QWidget *MarkdownPage::buildStart()
 
     card->body()->addSpacing(10);
     m_startSubtitle = new QLabel(
-        QStringLiteral("打开一个 Markdown 文件，或直接打开整个文件夹浏览其中的文档。"), card);
+        QStringLiteral("打开 Markdown 文件或文件夹，直接编辑保存，并实时预览排版。"), card);
     m_startSubtitle->setFont(uiFont(13));
     m_startSubtitle->setWordWrap(true);
     card->body()->addWidget(m_startSubtitle);
@@ -980,7 +1310,7 @@ QWidget *MarkdownPage::buildStart()
     m_recentBox = new QWidget(card);
     m_recentLayout = new QVBoxLayout(m_recentBox);
     m_recentLayout->setContentsMargins(0, 0, 0, 0);
-    m_recentLayout->setSpacing(6);
+    m_recentLayout->setSpacing(4);
     card->body()->addWidget(m_recentBox);
 
     m_recentEmpty = new QLabel(QStringLiteral("还没有打开记录，先打开一个文件吧。"), card);
@@ -997,7 +1327,7 @@ QWidget *MarkdownPage::buildStart()
     m_foldersBox = new QWidget(card);
     m_foldersLayout = new QVBoxLayout(m_foldersBox);
     m_foldersLayout->setContentsMargins(0, 0, 0, 0);
-    m_foldersLayout->setSpacing(6);
+    m_foldersLayout->setSpacing(4);
     card->body()->addWidget(m_foldersBox);
 
     outer->addWidget(card, 0, Qt::AlignHCenter);
@@ -1012,6 +1342,7 @@ void MarkdownPage::showStart()
         m_explorer->hide();
     if (m_mode)
         m_mode->setCurrentWidget(m_startPage);
+    updateEditorState();
 }
 
 void MarkdownPage::showEditor()
@@ -1020,6 +1351,7 @@ void MarkdownPage::showEditor()
         m_explorer->show();
     if (m_mode)
         m_mode->setCurrentWidget(m_editorPage);
+    updateEditorState();
 }
 
 QStringList MarkdownPage::recentFiles() const
@@ -1087,24 +1419,60 @@ void MarkdownPage::refreshRecent()
     const Palette &palette = Theme::instance().palette();
     const bool dark = palette.window.lightness() < 128;
     const QString rowStyle =
-        QStringLiteral("QPushButton { text-align: left; padding: 0 16px; border: none;"
-                       " border-radius: 10px; background: transparent; color: %1; }"
-                       "QPushButton:hover { background: %2; }")
-            .arg(palette.text.name(QColor::HexRgb),
-                 dark ? QStringLiteral("rgba(255,255,255,0.07)") : QStringLiteral("#F2F2F5"));
+        QStringLiteral("QPushButton { padding: 0; border: none; border-radius: 10px;"
+                       " background: transparent; }"
+                       "QPushButton:hover { background: %1; }")
+            .arg(dark ? QStringLiteral("rgba(255,255,255,0.07)") : QStringLiteral("#F2F2F5"));
+    const QString nameStyle =
+        QStringLiteral("color: %1; background: transparent;").arg(palette.text.name(QColor::HexRgb));
+    const QString pathStyle =
+        QStringLiteral("color: %1; background: transparent;").arg(palette.textFaint.name(QColor::HexRgb));
 
     auto addRow = [&](QVBoxLayout *layout, QWidget *parent, const QString &path, bool isFolder) {
         const QFileInfo info(path);
         auto *row = new QPushButton(parent);
         row->setCursor(Qt::PointingHandCursor);
-        row->setIcon(icons::icon(isFolder ? QStringLiteral("folder") : QStringLiteral("file-text"),
-                                 palette.textMuted, 16));
-        row->setIconSize(QSize(16, 16));
-        row->setText(QStringLiteral("%1      %2").arg(info.fileName(), info.absolutePath()));
-        row->setFont(uiFont(12));
-        row->setFixedHeight(40);
+        row->setFixedHeight(44);
         row->setToolTip(path);
         row->setStyleSheet(rowStyle);
+
+        auto *line = new QHBoxLayout(row);
+        line->setContentsMargins(14, 0, 12, 0);
+        line->setSpacing(10);
+
+        auto *icon = new QLabel(row);
+        icon->setFixedSize(18, 18);
+        icon->setAlignment(Qt::AlignCenter);
+        icon->setPixmap(icons::pixmap(isFolder ? QStringLiteral("folder") : QStringLiteral("file-text"),
+                                      palette.textMuted, 16));
+        icon->setAttribute(Qt::WA_TransparentForMouseEvents);
+        line->addWidget(icon);
+
+        auto *name = new QLabel(row);
+        name->setFont(uiFont(12, QFont::DemiBold));
+        name->setStyleSheet(nameStyle);
+        name->setText(name->fontMetrics().elidedText(info.fileName(), Qt::ElideMiddle, 240));
+        name->setToolTip(info.fileName());
+        name->setAttribute(Qt::WA_TransparentForMouseEvents);
+        line->addWidget(name);
+
+        line->addStretch(1);
+
+        auto *dir = new QLabel(row);
+        dir->setFont(uiFont(11));
+        dir->setStyleSheet(pathStyle);
+        dir->setAlignment(Qt::AlignVCenter | Qt::AlignRight);
+        dir->setText(dir->fontMetrics().elidedText(info.absolutePath(), Qt::ElideMiddle, 300));
+        dir->setAttribute(Qt::WA_TransparentForMouseEvents);
+        line->addWidget(dir);
+
+        auto *arrow = new QLabel(row);
+        arrow->setFixedSize(14, 14);
+        arrow->setAlignment(Qt::AlignCenter);
+        arrow->setPixmap(icons::pixmap(QStringLiteral("chevron-right"), palette.textFaint, 13));
+        arrow->setAttribute(Qt::WA_TransparentForMouseEvents);
+        line->addWidget(arrow);
+
         connect(row, &QPushButton::clicked, this, [this, path, isFolder]() {
             if (isFolder)
                 openFolder(path);
