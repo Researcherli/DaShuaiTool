@@ -44,6 +44,11 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
+# git 输出为 UTF-8，固定编码避免 Windows PowerShell 按本地代码页解码中文提交日志
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+try { [Console]::OutputEncoding = $utf8NoBom } catch { }
+$OutputEncoding = $utf8NoBom
+
 $Root = Split-Path -Parent $PSScriptRoot
 $AppName = "DaSTo"
 $BuildDir = Join-Path $Root "out-release"
@@ -267,18 +272,19 @@ if ($prevTag) {
 if ([string]::IsNullOrWhiteSpace($commits)) { $commits = "- 维护性更新" }
 
 $notesFile = Join-Path $env:TEMP "dasto-release-notes.md"
-@(
+$notes = @(
     "## DaSTo $Version"
     ""
     "### 变更"
-    $commits
+) + @($commits) + @(
     ""
     "### 安装"
     "下载 ``DaSTo-$Version-setup.exe`` 运行安装。程序会安装到当前用户目录，不需要管理员权限。"
     ""
     "### 便携版"
     "``DaSTo-$Version-win64.zip`` 解压即用，无需安装。"
-) | Set-Content -Path $notesFile -Encoding UTF8
+)
+[System.IO.File]::WriteAllLines($notesFile, [string[]]$notes, $utf8NoBom)
 
 $PublishAssets = @()
 if ($SetupPath) { $PublishAssets += $SetupPath }
