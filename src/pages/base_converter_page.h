@@ -46,6 +46,7 @@ private:
     void setValue(quint64 value, bool syncInput = true);
     void parseInput();
     void refreshAll();
+    void refreshField();
     void refreshExtra();
     void refreshTheme();
 
@@ -56,6 +57,7 @@ private:
     quint64 m_value = 0;
     int m_width = 32;
     bool m_updating = false;
+    bool m_inputError = false;
 
     QLineEdit *m_input = nullptr;
     QComboBox *m_widthCombo = nullptr;
