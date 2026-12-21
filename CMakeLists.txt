@@ -36,6 +36,12 @@ set(DSTO_SOURCES
     src/core/charge_usb3_client.cpp
     src/core/charge_cdc_client.h
     src/core/charge_cdc_client.cpp
+    src/core/firmware_image.h
+    src/core/firmware_image.cpp
+    src/core/upgrade_protocol.h
+    src/core/upgrade_protocol.cpp
+    src/core/device_upgrade_controller.h
+    src/core/device_upgrade_controller.cpp
 
     src/platform/window_chrome.h
     src/platform/window_chrome.cpp
@@ -79,6 +85,10 @@ set(DSTO_SOURCES
     src/ui/widgets/charge_wave_plot.cpp
     src/ui/widgets/serial_highlight.h
     src/ui/widgets/serial_highlight.cpp
+    src/ui/widgets/status_pill.h
+    src/ui/widgets/status_pill.cpp
+    src/ui/widgets/chevron_combo_box.h
+    src/ui/widgets/chevron_combo_box.cpp
 
     src/pages/home_page.h
     src/pages/home_page.cpp
@@ -98,6 +108,8 @@ set(DSTO_SOURCES
     src/pages/serial_multi_view.cpp
     src/pages/charge_protocol_page.h
     src/pages/charge_protocol_page.cpp
+    src/pages/device_upgrade_page.h
+    src/pages/device_upgrade_page.cpp
 
     src/modules/system_info_module.h
     src/modules/system_info_module.cpp
@@ -109,6 +121,8 @@ set(DSTO_SOURCES
     src/modules/serial_module.cpp
     src/modules/charge_protocol_module.h
     src/modules/charge_protocol_module.cpp
+    src/modules/device_upgrade_module.h
+    src/modules/device_upgrade_module.cpp
 )
 
 # Windows 可执行文件图标（资源管理器与桌面快捷方式都会用它）

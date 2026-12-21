@@ -4,6 +4,7 @@
 #include "core/module_registry.h"
 #include "modules/base_converter_module.h"
 #include "modules/charge_protocol_module.h"
+#include "modules/device_upgrade_module.h"
 #include "modules/markdown_module.h"
 #include "modules/serial_module.h"
 #include "modules/system_info_module.h"
@@ -69,6 +70,7 @@ int main(int argc, char *argv[])
     dsto::ModuleRegistry::instance().add(std::make_unique<dsto::MarkdownModule>());
     dsto::ModuleRegistry::instance().add(std::make_unique<dsto::SerialModule>());
     dsto::ModuleRegistry::instance().add(std::make_unique<dsto::ChargeProtocolModule>());
+    dsto::ModuleRegistry::instance().add(std::make_unique<dsto::DeviceUpgradeModule>());
 
     // 构建期工具：--export-icon=目录，导出各尺寸图标 PNG
     for (const QString &argument : arguments) {
@@ -129,12 +131,11 @@ int main(int argc, char *argv[])
             window.showPage(argument.mid(prefix.size()));
     }
 
-    // 调试辅助：--screenshot=路径，渲染完成后截图退出，便于核对界面
+    // 调试辅助：--screenshot=路径，渲染完成后截取主窗口并退出，便于核对界面
     QString screenshotPath;
     for (const QString &argument : arguments) {
-        const QString prefix = QStringLiteral("--screenshot=");
-        if (argument.startsWith(prefix))
-            screenshotPath = argument.mid(prefix.size());
+        if (argument.startsWith(QStringLiteral("--screenshot=")))
+            screenshotPath = argument.mid(13);
     }
     if (!screenshotPath.isEmpty()) {
         QTimer::singleShot(2600, &window, [&window, screenshotPath]() {
