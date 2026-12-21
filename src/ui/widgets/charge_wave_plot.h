@@ -1,12 +1,15 @@
 #pragma once
 
 #include <QColor>
+#include <QPointF>
+#include <QRectF>
 #include <QString>
 #include <QStringList>
 #include <QVector>
 #include <QWidget>
 #include <QtGlobal>
 
+class QEvent;
 class QMouseEvent;
 class QWheelEvent;
 
@@ -68,6 +71,7 @@ protected:
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void leaveEvent(QEvent *event) override;
 
 private:
     struct ChannelData
@@ -77,6 +81,22 @@ private:
         QVector<quint16> blockMax;
     };
 
+    struct WaveHit
+    {
+        bool valid = false;
+        int sampleIndex = -1;
+        int channel = -1;
+        double value = 0.0;
+        QPointF point;
+    };
+
+    struct MeasurePoint
+    {
+        bool valid = false;
+        int sampleIndex = -1;
+        int channel = 0;
+    };
+
     void syncViewPoints();
     bool zoomXBy(double factor, double anchorRatio);
     bool zoomYBy(double factor);
@@ -84,6 +104,10 @@ private:
     void rebuildChannelBlocks(ChannelData &channel, int firstSample);
     void rangeMinMax(const ChannelData &channel, int start, int end, quint16 &minOut,
                      quint16 &maxOut) const;
+    bool hitTestWave(const QPointF &pos, bool requireNear, WaveHit &hit) const;
+    void handleMeasureClick(const QPointF &pos);
+    void clearMeasurements();
+    QString channelName(int channel) const;
 
     QStringList m_names;
     QString m_placeholder;
@@ -98,8 +122,25 @@ private:
     ZoomAxis m_zoomAxis = ZoomAxis::X;
 
     bool m_dragging = false;
+    bool m_pressed = false;
+    bool m_pressMoved = false;
     double m_dragStartX = 0.0;
     int m_dragStartOffset = 0;
+    QPointF m_pressPos;
+    QPointF m_mousePos;
+    bool m_mouseInside = false;
+
+    bool m_hasGeometry = false;
+    QRectF m_lastPlotArea;
+    int m_lastStartIndex = 0;
+    int m_lastEndIndex = 0;
+    int m_lastStartSlot = 0;
+    double m_lastXStep = 1.0;
+    double m_lastLow = 0.0;
+    double m_lastHigh = 1.0;
+
+    MeasurePoint m_measureA;
+    MeasurePoint m_measureB;
 };
 
 } // namespace dsto

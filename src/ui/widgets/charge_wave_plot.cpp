@@ -2,6 +2,7 @@
 
 #include "app/theme.h"
 
+#include <QEvent>
 #include <QFontMetrics>
 #include <QMouseEvent>
 #include <QPainter>
@@ -73,6 +74,24 @@ QString formatTimeSpan(double seconds)
     return QStringLiteral("%1h%2m").arg(hours).arg(minutes, 2, 10, QLatin1Char('0'));
 }
 
+QString formatRelativeTime(double seconds)
+{
+    if (std::fabs(seconds) < 0.0005)
+        return QStringLiteral("0.000s");
+    return QStringLiteral("%1s").arg(QString::number(seconds, 'f', 3));
+}
+
+QString formatDeltaTime(double seconds)
+{
+    const double ms = qMax(0.0, seconds * 1000.0);
+    if (ms < 999.95) {
+        if (std::fabs(ms - std::round(ms)) < 0.05)
+            return QStringLiteral("%1 ms").arg(qRound(ms));
+        return QStringLiteral("%1 ms").arg(QString::number(ms, 'f', 1));
+    }
+    return QStringLiteral("%1 s").arg(QString::number(seconds, 'f', 3));
+}
+
 double niceStep(double raw)
 {
     if (raw <= 0.0)
@@ -98,6 +117,7 @@ ChargeWavePlot::ChargeWavePlot(QWidget *parent)
     setMinimumHeight(220);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setAttribute(Qt::WA_OpaquePaintEvent, true);
+    setMouseTracking(true);
     setCursor(Qt::OpenHandCursor);
     connect(&Theme::instance(), &Theme::changed, this, qOverload<>(&QWidget::update));
 }
@@ -114,6 +134,12 @@ void ChargeWavePlot::setChannels(const QStringList &names)
     m_viewEndOffset = 0;
     m_zoomX = 1.0;
     m_zoomY = 1.0;
+    m_hasGeometry = false;
+    m_mouseInside = false;
+    m_pressed = false;
+    m_pressMoved = false;
+    m_dragging = false;
+    clearMeasurements();
     syncViewPoints();
     update();
     if (wasChanged)
@@ -156,6 +182,12 @@ void ChargeWavePlot::clearData()
     }
     m_samples = 0;
     m_viewEndOffset = 0;
+    m_hasGeometry = false;
+    m_mouseInside = false;
+    m_pressed = false;
+    m_pressMoved = false;
+    m_dragging = false;
+    clearMeasurements();
     syncViewPoints();
     update();
     if (std::fabs(oldZoomX - m_zoomX) > 1e-9)
@@ -291,6 +323,240 @@ QColor ChargeWavePlot::seriesColor(int channel) const
     if (name == QLatin1String("D-"))
         return dark ? QColor(0xFB, 0x71, 0x85) : QColor(0xC8, 0x2E, 0x39);
     return dark ? QColor(0x38, 0xBD, 0xF8) : QColor(0x0B, 0x84, 0xCC);
+}
+
+QString ChargeWavePlot::channelName(int channel) const
+{
+    if (channel >= 0 && channel < m_names.size() && !m_names.at(channel).isEmpty())
+        return m_names.at(channel);
+    return QStringLiteral("CH%1").arg(channel + 1);
+}
+
+void ChargeWavePlot::clearMeasurements()
+{
+    m_measureA = MeasurePoint{};
+    m_measureB = MeasurePoint{};
+}
+
+bool ChargeWavePlot::hitTestWave(const QPointF &pos, bool requireNear, WaveHit &hit) const
+{
+    hit = WaveHit{};
+    if (!m_hasGeometry || m_lastStartIndex >= m_lastEndIndex || m_lastXStep <= 0.0
+        || m_channels.isEmpty())
+        return false;
+
+    const int visible = m_lastEndIndex - m_lastStartIndex;
+    if (visible <= 0)
+        return false;
+
+    const double relX = pos.x() - m_lastPlotArea.left();
+    if (relX < -4.0 || relX > m_lastPlotArea.width() + 4.0)
+        return false;
+    if (pos.y() < m_lastPlotArea.top() - 12.0 || pos.y() > m_lastPlotArea.bottom() + 12.0)
+        return false;
+
+    const double yScale = m_lastPlotArea.height() / qMax(1e-9, m_lastHigh - m_lastLow);
+    auto pointY = [&](double value) {
+        return m_lastPlotArea.bottom() - (value - m_lastLow) * yScale;
+    };
+    auto sampleValue = [&](int channel, int index, double &value) {
+        if (channel < 0 || channel >= m_channels.size())
+            return false;
+        const ChannelData &data = m_channels.at(channel);
+        if (index < 0 || index >= data.values.size() || index >= m_lastEndIndex)
+            return false;
+        value = double(data.values.at(index));
+        return true;
+    };
+
+    if (!requireNear) {
+        int i = int(std::llround(relX / m_lastXStep - double(m_lastStartSlot)));
+        i = qBound(0, i, visible - 1);
+        const int absIndex = m_lastStartIndex + i;
+        int bestChannel = -1;
+        double bestDy = 1e30;
+        double bestValue = 0.0;
+        for (int ch = 0; ch < m_channels.size(); ++ch) {
+            double value = 0.0;
+            if (!sampleValue(ch, absIndex, value))
+                continue;
+            const double dy = std::fabs(pos.y() - pointY(value));
+            if (dy < bestDy) {
+                bestDy = dy;
+                bestChannel = ch;
+                bestValue = value;
+            }
+        }
+        if (bestChannel < 0)
+            return false;
+        const double x = m_lastPlotArea.left() + double(m_lastStartSlot + i) * m_lastXStep;
+        hit.valid = true;
+        hit.sampleIndex = absIndex;
+        hit.channel = bestChannel;
+        hit.value = bestValue;
+        hit.point = QPointF(x, pointY(bestValue));
+        return true;
+    }
+
+    const double dataLeft = m_lastPlotArea.left() + double(m_lastStartSlot) * m_lastXStep;
+    const double dataRight =
+        m_lastPlotArea.left() + double(m_lastStartSlot + visible - 1) * m_lastXStep;
+    if (pos.x() < dataLeft - 4.0 || pos.x() > dataRight + 4.0)
+        return false;
+
+    int bestIndex = -1;
+    int bestChannel = -1;
+    double bestValue = 0.0;
+    double bestDy = 1e30;
+    double bestX = 0.0;
+
+    if (m_lastXStep >= 1.0) {
+        const double f = qBound(0.0, relX / m_lastXStep - double(m_lastStartSlot),
+                                double(visible - 1));
+        const int i0 = qBound(0, int(std::floor(f)), visible - 1);
+        auto distanceToSegment = [&](const QPointF &point, const QPointF &a, const QPointF &b) {
+            const double abx = b.x() - a.x();
+            const double aby = b.y() - a.y();
+            const double len2 = abx * abx + aby * aby;
+            double t = 0.0;
+            if (len2 > 1e-12) {
+                t = qBound(0.0, ((point.x() - a.x()) * abx + (point.y() - a.y()) * aby) / len2,
+                           1.0);
+            }
+            const double qx = a.x() + abx * t;
+            const double qy = a.y() + aby * t;
+            return std::hypot(point.x() - qx, point.y() - qy);
+        };
+        auto considerSample = [&](int ch, int index, const QPointF &point, double distance) {
+            if (distance > 12.0 || distance >= bestDy)
+                return;
+            bestDy = distance;
+            bestIndex = index;
+            bestChannel = ch;
+            bestValue = 0.0;
+            sampleValue(ch, index, bestValue);
+            bestX = point.x();
+        };
+        if (visible == 1) {
+            for (int ch = 0; ch < m_channels.size(); ++ch) {
+                double value = 0.0;
+                if (!sampleValue(ch, m_lastStartIndex, value))
+                    continue;
+                const QPointF point(m_lastPlotArea.left() + double(m_lastStartSlot) * m_lastXStep,
+                                    pointY(value));
+                considerSample(ch, m_lastStartIndex, point,
+                               std::hypot(pos.x() - point.x(), pos.y() - point.y()));
+            }
+        } else {
+            const int from = qMax(0, i0 - 1);
+            const int to = qMin(visible - 2, i0 + 1);
+            for (int ch = 0; ch < m_channels.size(); ++ch) {
+                for (int j = from; j <= to; ++j) {
+                    double v0 = 0.0;
+                    double v1 = 0.0;
+                    if (!sampleValue(ch, m_lastStartIndex + j, v0)
+                        || !sampleValue(ch, m_lastStartIndex + j + 1, v1))
+                        continue;
+                    const QPointF a(m_lastPlotArea.left() + double(m_lastStartSlot + j) * m_lastXStep,
+                                    pointY(v0));
+                    const QPointF b(m_lastPlotArea.left()
+                                        + double(m_lastStartSlot + j + 1) * m_lastXStep,
+                                    pointY(v1));
+                    const double distance = distanceToSegment(pos, a, b);
+                    if (distance > 12.0)
+                        continue;
+                    const double da = std::hypot(pos.x() - a.x(), pos.y() - a.y());
+                    const double db = std::hypot(pos.x() - b.x(), pos.y() - b.y());
+                    if (da <= db)
+                        considerSample(ch, m_lastStartIndex + j, a, distance);
+                    else
+                        considerSample(ch, m_lastStartIndex + j + 1, b, distance);
+                }
+            }
+        }
+    } else {
+        const int pixelWidth = qMax(1, int(std::floor(m_lastPlotArea.width())));
+        const int col = int(std::floor(relX));
+        if (col >= 0 && col < pixelWidth) {
+            const double invStep = 1.0 / m_lastXStep;
+            int i0 = int(std::ceil(double(col) * invStep - double(m_lastStartSlot) - 1e-9));
+            int i1 = (col == pixelWidth - 1)
+                         ? visible
+                         : int(std::ceil(double(col + 1) * invStep - double(m_lastStartSlot)
+                                         - 1e-9));
+            i0 = qBound(0, i0, visible);
+            i1 = qBound(0, i1, visible);
+            const int rangeStart = qMax(0, i0 - 1);
+            if (i1 > rangeStart) {
+                for (int ch = 0; ch < m_channels.size(); ++ch) {
+                    double minY = 1e30;
+                    double maxY = -1e30;
+                    double closestDy = 1e30;
+                    int closestIndex = -1;
+                    double closestValue = 0.0;
+                    for (int i = rangeStart; i < i1; ++i) {
+                        double value = 0.0;
+                        if (!sampleValue(ch, m_lastStartIndex + i, value))
+                            continue;
+                        const double y = pointY(value);
+                        minY = qMin(minY, y);
+                        maxY = qMax(maxY, y);
+                        const double dy = std::fabs(pos.y() - y);
+                        if (dy < closestDy) {
+                            closestDy = dy;
+                            closestIndex = m_lastStartIndex + i;
+                            closestValue = value;
+                        }
+                    }
+                    if (closestIndex < 0)
+                        continue;
+                    const double verticalGap =
+                        pos.y() < minY ? minY - pos.y() : (pos.y() > maxY ? pos.y() - maxY : 0.0);
+                    if (verticalGap <= 14.0) {
+                        const double score = verticalGap * 8.0 + closestDy;
+                        if (score < bestDy) {
+                            bestDy = score;
+                            bestIndex = closestIndex;
+                            bestChannel = ch;
+                            bestValue = closestValue;
+                            bestX = m_lastPlotArea.left()
+                                    + double(m_lastStartSlot + (closestIndex - m_lastStartIndex))
+                                          * m_lastXStep;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (bestIndex < 0)
+        return false;
+    hit.valid = true;
+    hit.sampleIndex = bestIndex;
+    hit.channel = bestChannel;
+    hit.value = bestValue;
+    hit.point = QPointF(bestX, pointY(bestValue));
+    return true;
+}
+
+void ChargeWavePlot::handleMeasureClick(const QPointF &pos)
+{
+    WaveHit hit;
+    if (!hitTestWave(pos, false, hit))
+        return;
+    if (!m_measureA.valid || (m_measureA.valid && m_measureB.valid)) {
+        m_measureA = MeasurePoint{};
+        m_measureA.valid = true;
+        m_measureA.sampleIndex = hit.sampleIndex;
+        m_measureA.channel = hit.channel;
+        m_measureB = MeasurePoint{};
+    } else {
+        m_measureB = MeasurePoint{};
+        m_measureB.valid = true;
+        m_measureB.sampleIndex = hit.sampleIndex;
+        m_measureB.channel = hit.channel;
+    }
+    update();
 }
 
 bool ChargeWavePlot::isZoomed() const
@@ -455,11 +721,22 @@ void ChargeWavePlot::wheelEvent(QWheelEvent *event)
 
 void ChargeWavePlot::mousePressEvent(QMouseEvent *event)
 {
-    if (event->button() == Qt::LeftButton && m_samples > m_viewPoints) {
-        m_dragging = true;
-        m_dragStartX = event->position().x();
+    if (event->button() == Qt::RightButton) {
+        clearMeasurements();
+        update();
+        event->accept();
+        return;
+    }
+    if (event->button() == Qt::LeftButton && m_samples > 0 && m_hasGeometry
+        && m_lastPlotArea.contains(event->position())) {
+        m_pressed = true;
+        m_pressMoved = false;
+        m_dragging = false;
+        m_pressPos = event->position();
+        m_dragStartX = m_pressPos.x();
         m_dragStartOffset = m_viewEndOffset;
-        setCursor(Qt::ClosedHandCursor);
+        m_mousePos = m_pressPos;
+        m_mouseInside = true;
         event->accept();
         return;
     }
@@ -468,25 +745,51 @@ void ChargeWavePlot::mousePressEvent(QMouseEvent *event)
 
 void ChargeWavePlot::mouseMoveEvent(QMouseEvent *event)
 {
-    if (!m_dragging) {
-        QWidget::mouseMoveEvent(event);
+    m_mousePos = event->position();
+    m_mouseInside = rect().contains(event->position().toPoint());
+    if (m_pressed) {
+        if (!m_dragging) {
+            const QPointF delta = event->position() - m_pressPos;
+            if (std::hypot(delta.x(), delta.y()) > 4.0) {
+                m_pressMoved = true;
+                if (m_samples > m_viewPoints) {
+                    m_dragging = true;
+                    setCursor(Qt::ClosedHandCursor);
+                }
+            }
+        }
+        if (m_dragging) {
+            const QRectF area = m_hasGeometry ? m_lastPlotArea : plotAreaFor(rect());
+            const double xStep = area.width() / double(qMax(1, m_viewPoints - 1));
+            if (xStep > 0.0) {
+                const double dx = event->position().x() - m_dragStartX;
+                const int delta = int(std::llround(dx / xStep));
+                setViewEndOffset(m_dragStartOffset + delta);
+            }
+        }
+        update();
+        event->accept();
         return;
     }
-    const QRectF area = plotAreaFor(rect());
-    const double xStep = area.width() / double(qMax(1, m_viewPoints - 1));
-    if (xStep > 0.0) {
-        const double dx = event->position().x() - m_dragStartX;
-        const int delta = int(std::llround(dx / xStep));
-        setViewEndOffset(m_dragStartOffset + delta);
-    }
-    event->accept();
+    update();
+    QWidget::mouseMoveEvent(event);
 }
 
 void ChargeWavePlot::mouseReleaseEvent(QMouseEvent *event)
 {
-    if (m_dragging && event->button() == Qt::LeftButton) {
+    if (event->button() == Qt::LeftButton && (m_pressed || m_dragging)) {
+        const bool wasDragging = m_dragging;
+        const bool moved = m_pressMoved;
+        m_pressed = false;
         m_dragging = false;
+        m_pressMoved = false;
         setCursor(Qt::OpenHandCursor);
+        m_mousePos = event->position();
+        m_mouseInside = rect().contains(event->position().toPoint());
+        if (!wasDragging && !moved)
+            handleMeasureClick(event->position());
+        else
+            update();
         event->accept();
         return;
     }
@@ -496,11 +799,25 @@ void ChargeWavePlot::mouseReleaseEvent(QMouseEvent *event)
 void ChargeWavePlot::mouseDoubleClickEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton) {
+        m_pressed = false;
+        m_dragging = false;
+        m_pressMoved = false;
+        setCursor(Qt::OpenHandCursor);
+        clearMeasurements();
         resetZoom();
+        update();
         event->accept();
         return;
     }
     QWidget::mouseDoubleClickEvent(event);
+}
+
+void ChargeWavePlot::leaveEvent(QEvent *event)
+{
+    m_mouseInside = false;
+    if (!m_dragging)
+        update();
+    QWidget::leaveEvent(event);
 }
 
 void ChargeWavePlot::paintEvent(QPaintEvent *)
@@ -516,6 +833,7 @@ void ChargeWavePlot::paintEvent(QPaintEvent *)
     const QColor legendText = dark ? QColor(0xE6, 0xEC, 0xF6) : palette.textMuted;
 
     QPainter painter(this);
+    m_hasGeometry = false;
     painter.fillRect(rect(), panel);
 
     const QRectF outer = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
@@ -697,6 +1015,15 @@ void ChargeWavePlot::paintEvent(QPaintEvent *)
     const double yScale = area.height() / (high - low);
     const double xStep = area.width() / double(qMax(m_viewPoints - 1, 1));
     const double bottomLimit = area.bottom();
+
+    m_lastPlotArea = area;
+    m_lastStartIndex = startIndex;
+    m_lastEndIndex = endIndex;
+    m_lastStartSlot = startSlot;
+    m_lastXStep = xStep;
+    m_lastLow = low;
+    m_lastHigh = high;
+    m_hasGeometry = true;
     const int minTop = qMax(int(area.top()), 0);
     const int maxBottom = qMin(int(area.bottom()), height() - 1);
 
@@ -814,6 +1141,186 @@ void ChargeWavePlot::paintEvent(QPaintEvent *)
             painter.setBrush(color);
             painter.drawEllipse(last, 3.2, 3.2);
             painter.setRenderHint(QPainter::Antialiasing, false);
+        }
+    }
+
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    auto sampleAt = [&](int sampleIndex, int channel, double &value) -> bool {
+        if (sampleIndex < 0 || sampleIndex >= m_samples)
+            return false;
+        if (channel < 0 || channel >= m_channels.size())
+            return false;
+        const ChannelData &data = m_channels.at(channel);
+        if (sampleIndex >= data.values.size())
+            return false;
+        value = double(data.values.at(sampleIndex));
+        return true;
+    };
+
+    auto drawMeasurePoint = [&](const MeasurePoint &point, const QString &tag,
+                                const QColor &tagColor) {
+        if (!point.valid || point.sampleIndex < startIndex || point.sampleIndex >= endIndex)
+            return;
+        const double x =
+            area.left() + double(startSlot + (point.sampleIndex - startIndex)) * xStep;
+        painter.setPen(QPen(Theme::withAlpha(tagColor, 0.72), 1.0, Qt::DashLine));
+        painter.drawLine(QPointF(x, area.top() + 2.0), QPointF(x, area.bottom()));
+        double value = 0.0;
+        if (sampleAt(point.sampleIndex, point.channel, value)) {
+            const double y = bottomLimit - (value - low) * yScale;
+            painter.setPen(QPen(dark ? QColor(0x0C, 0x12, 0x1D) : QColor(0xFA, 0xFB, 0xFD), 1.5));
+            painter.setBrush(tagColor);
+            painter.drawEllipse(QPointF(x, y), 4.0, 4.0);
+        }
+        const QFont tagFont = uiFont(9, QFont::Bold);
+        const QFontMetrics tagMetrics(tagFont);
+        const int tagW = qMax(18, tagMetrics.horizontalAdvance(tag) + 10);
+        const QRectF chip(x - tagW / 2.0, area.top() + 6.0, tagW, 16.0);
+        painter.setPen(QPen(Theme::withAlpha(tagColor, 0.55), 1.0));
+        painter.setBrush(Theme::withAlpha(tagColor, dark ? 0.22 : 0.13));
+        painter.drawRoundedRect(chip, 5.0, 5.0);
+        painter.setFont(tagFont);
+        painter.setPen(tagColor);
+        painter.drawText(chip, Qt::AlignCenter, tag);
+    };
+
+    drawMeasurePoint(m_measureA, QStringLiteral("A"), palette.accent);
+    drawMeasurePoint(m_measureB, QStringLiteral("B"), palette.warning);
+
+    if (m_measureA.valid) {
+        auto pointText = [&](const QString &tag, const MeasurePoint &point) {
+            double value = 0.0;
+            if (sampleAt(point.sampleIndex, point.channel, value)) {
+                return QStringLiteral("%1 %2 %3 mV")
+                    .arg(tag, channelName(point.channel))
+                    .arg(qRound(value));
+            }
+            return QStringLiteral("%1 %2").arg(tag, channelName(point.channel));
+        };
+        const QFont summaryFont = uiFont(10, QFont::Medium);
+        const QFont deltaFont = uiFont(11, QFont::Bold);
+        const QFontMetrics summaryMetrics(summaryFont);
+        const QFontMetrics deltaMetrics(deltaFont);
+        QString line1 = pointText(QStringLiteral("A"), m_measureA);
+        QString line2;
+        bool hasDelta = false;
+        if (m_measureB.valid) {
+            line1 += QStringLiteral("    ") + pointText(QStringLiteral("B"), m_measureB);
+            const double deltaSeconds =
+                std::abs(double(m_measureB.sampleIndex - m_measureA.sampleIndex))
+                * double(m_periodMs) / 1000.0;
+            line2 = QStringLiteral("Δt = %1").arg(formatDeltaTime(deltaSeconds));
+            hasDelta = true;
+        } else {
+            line2 = QStringLiteral("再点击波形选择 B 点 · 右键清除");
+        }
+        const int maxBoxW = qMax(100, int(area.width()) - 16);
+        const int wantedW =
+            qMax(summaryMetrics.horizontalAdvance(line1), deltaMetrics.horizontalAdvance(line2))
+            + 22;
+        const int boxW = qMin(wantedW, maxBoxW);
+        double markerXs[2] = {0.0, 0.0};
+        int markerCount = 0;
+        auto collectMarkerX = [&](const MeasurePoint &point) {
+            if (!point.valid || point.sampleIndex < startIndex || point.sampleIndex >= endIndex)
+                return;
+            markerXs[markerCount++] =
+                area.left() + double(startSlot + (point.sampleIndex - startIndex)) * xStep;
+        };
+        collectMarkerX(m_measureA);
+        collectMarkerX(m_measureB);
+        auto overlapsMarkers = [&](double x0) {
+            for (int i = 0; i < markerCount; ++i) {
+                if (markerXs[i] >= x0 - 12.0 && markerXs[i] <= x0 + double(boxW) + 12.0)
+                    return true;
+            }
+            return false;
+        };
+        double boxX = area.right() - double(boxW) - 10.0;
+        if (overlapsMarkers(boxX)) {
+            const double leftX = area.left() + 10.0;
+            const double centerX = area.left() + (area.width() - double(boxW)) * 0.5;
+            if (!overlapsMarkers(leftX))
+                boxX = leftX;
+            else if (!overlapsMarkers(centerX))
+                boxX = centerX;
+        }
+        const QRectF box(qMax(area.left() + 4.0, boxX), area.top() + 8.0, boxW, 46.0);
+        painter.setPen(QPen(Theme::withAlpha(palette.borderStrong, dark ? 0.85 : 1.0), 1.0));
+        painter.setBrush(dark ? QColor(10, 16, 27, 235) : QColor(255, 255, 255, 244));
+        painter.drawRoundedRect(box, 9.0, 9.0);
+        const QRectF textRect(box.left() + 10.0, box.top() + 5.0, box.width() - 20.0, 16.0);
+        painter.setFont(summaryFont);
+        painter.setPen(dark ? QColor(0xD8, 0xE2, 0xF0) : palette.text);
+        painter.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft,
+                         summaryMetrics.elidedText(line1, Qt::ElideRight, int(textRect.width())));
+        const QRectF deltaRect(box.left() + 10.0, box.top() + 24.0, box.width() - 20.0, 17.0);
+        painter.setFont(deltaFont);
+        painter.setPen(hasDelta ? palette.accent : palette.textMuted);
+        painter.drawText(deltaRect, Qt::AlignVCenter | Qt::AlignLeft,
+                         deltaMetrics.elidedText(line2, Qt::ElideRight, int(deltaRect.width())));
+    }
+
+    if (m_mouseInside && !m_pressed && !m_dragging) {
+        WaveHit hit;
+        if (hitTestWave(m_mousePos, true, hit)) {
+            const QColor color = seriesColor(hit.channel);
+            painter.setPen(QPen(Theme::withAlpha(color, dark ? 0.50 : 0.38), 1.0, Qt::DashLine));
+            painter.drawLine(QPointF(hit.point.x(), area.top() + 2.0),
+                             QPointF(hit.point.x(), area.bottom()));
+            painter.setPen(QPen(Theme::withAlpha(color, 0.90), 1.6));
+            painter.setBrush(dark ? QColor(0x0C, 0x12, 0x1D) : QColor(0xFA, 0xFB, 0xFD));
+            painter.drawEllipse(hit.point, 4.5, 4.5);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(color);
+            painter.drawEllipse(hit.point, 2.5, 2.5);
+
+            const QString name = channelName(hit.channel);
+            const QString valueText = QStringLiteral("%1 mV").arg(qRound(hit.value));
+            const double relativeSeconds =
+                double(hit.sampleIndex - (m_samples - 1)) * double(m_periodMs) / 1000.0;
+            const QString timeText =
+                QStringLiteral("t = %1").arg(formatRelativeTime(relativeSeconds));
+            const QFont nameFont = uiFont(10, QFont::DemiBold);
+            const QFont valueFont = uiFont(12, QFont::Bold);
+            const QFont timeFont = uiFont(10);
+            const QFontMetrics nameMetrics(nameFont);
+            const QFontMetrics valueMetrics(valueFont);
+            const QFontMetrics timeMetrics(timeFont);
+            const int line1W = nameMetrics.horizontalAdvance(name) + 8
+                               + valueMetrics.horizontalAdvance(valueText);
+            const int tooltipW = qMax(line1W, timeMetrics.horizontalAdvance(timeText)) + 22;
+            const int tooltipH = 44;
+            double bx = hit.point.x() + 14.0;
+            if (bx + tooltipW > area.right() - 4.0)
+                bx = hit.point.x() - double(tooltipW) - 14.0;
+            double by = hit.point.y() - double(tooltipH) - 12.0;
+            if (by < area.top() + 4.0)
+                by = hit.point.y() + 14.0;
+            bx = qBound(area.left() + 4.0, bx,
+                        qMax(area.left() + 4.0, area.right() - double(tooltipW) - 4.0));
+            by = qBound(area.top() + 4.0, by,
+                        qMax(area.top() + 4.0, area.bottom() - double(tooltipH) - 4.0));
+            const QRectF box(bx, by, tooltipW, tooltipH);
+            painter.setPen(QPen(Theme::withAlpha(color, 0.55), 1.0));
+            painter.setBrush(dark ? QColor(13, 20, 32, 242) : QColor(255, 255, 255, 248));
+            painter.drawRoundedRect(box, 8.0, 8.0);
+            const double textLeft = box.left() + 10.0;
+            const double line1Y = box.top() + 5.0;
+            painter.setFont(nameFont);
+            painter.setPen(color);
+            painter.drawText(QRectF(textLeft, line1Y,
+                                    nameMetrics.horizontalAdvance(name) + 2.0, 16.0),
+                             Qt::AlignVCenter | Qt::AlignLeft, name);
+            painter.setFont(valueFont);
+            painter.setPen(dark ? QColor(0xF2, 0xF5, 0xFA) : palette.text);
+            painter.drawText(QRectF(textLeft + nameMetrics.horizontalAdvance(name) + 8.0, line1Y,
+                                    valueMetrics.horizontalAdvance(valueText) + 2.0, 16.0),
+                             Qt::AlignVCenter | Qt::AlignLeft, valueText);
+            painter.setFont(timeFont);
+            painter.setPen(axisText);
+            painter.drawText(QRectF(textLeft, box.top() + 23.0, box.width() - 20.0, 15.0),
+                             Qt::AlignVCenter | Qt::AlignLeft, timeText);
         }
     }
 }

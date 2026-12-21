@@ -1143,8 +1143,9 @@ QWidget *ChargeProtocolPage::buildWaveTab()
 
     m_plot = new ChargeWavePlot(plotCard);
     m_plot->setPeriodMs(5);
-    m_plot->setToolTip(
-        QStringLiteral("拖动平移历史 · 滚轮前后浏览 · Ctrl + 滚轮缩放所选轴 · 双击重置"));
+    m_plot->setToolTip(QStringLiteral(
+        "拖动平移历史 · 滚轮前后浏览 · Ctrl + 滚轮缩放所选轴 · 双击重置 · "
+        "悬停查看采样值 · 点击两点测量时间间隔 · 右键清除测距"));
     m_plot->setPlaceholder(wavePlaceholder());
     connect(m_plot, &ChargeWavePlot::zoomChanged, this, &ChargeProtocolPage::updateZoomUi);
     connect(m_zoomXAxisButton, &QAbstractButton::clicked, this, [this]() { selectZoomAxis(false); });
@@ -1661,7 +1662,8 @@ void ChargeProtocolPage::updateWaveHint(int group)
         hint = QStringLiteral("每 5ms 采样一次（200 Hz），默认 6 秒窗口；完整历史自动保留，可拖动平移或缩放查看。");
         break;
     }
-    m_waveHintLabel->setText(hint);
+    m_waveHintLabel->setText(hint
+                             + QStringLiteral(" 悬停查看采样值 · 点击两点测间隔（右键清除）。"));
 }
 
 void ChargeProtocolPage::resetWaveStats()
