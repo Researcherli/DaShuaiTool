@@ -773,7 +773,9 @@ void ChargeWavePlot::paintEvent(QPaintEvent *)
                     continue;
                 quint16 mn = 0;
                 quint16 mx = 0;
-                rangeMinMax(channel, startIndex + i0, startIndex + i1, mn, mx);
+                // 并入上一列最后一个采样，保证快速跳变处相邻像素列之间不断线
+                const int rangeStart = qMax(0, i0 - 1);
+                rangeMinMax(channel, startIndex + rangeStart, startIndex + i1, mn, mx);
                 const double yTop = bottomLimit - (double(mx) - low) * yScale;
                 const double yBottom = bottomLimit - (double(mn) - low) * yScale;
                 addY(c, yTop);
