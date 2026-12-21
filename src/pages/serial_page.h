@@ -55,6 +55,8 @@ private:
     void loadCommands();
     void saveCommands();
     void rebuildCommandList();
+    void updateTabStyles();
+    void refreshTheme();
     void addCommandFromInput();
     void sendCommandAt(int index);
     void editCommandAt(int index);

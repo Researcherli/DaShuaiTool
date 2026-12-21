@@ -4,14 +4,13 @@
 #include <QVector>
 #include <QWidget>
 
-class QGridLayout;
 class QLabel;
 class QScrollArea;
 class QVBoxLayout;
 
 namespace dsto {
 
-/// 主页：欢迎区 + 功能模块网格 + 概览卡片。
+/// 主页：欢迎区 + 模块卡片网格 + 最近使用与系统概览。
 /// 模块磁贴完全由 ModuleRegistry 驱动，新增模块无需改本文件。
 class HomePage : public QWidget
 {
@@ -19,6 +18,9 @@ class HomePage : public QWidget
 
 public:
     explicit HomePage(QWidget *parent = nullptr);
+
+    /// 重新读取最近打开记录
+    void refreshRecent();
 
 signals:
     void navigateRequested(const QString &id);
@@ -36,6 +38,8 @@ private:
     QWidget *m_content = nullptr;
     QVBoxLayout *m_contentLayout = nullptr;
     QWidget *m_moduleSection = nullptr;
+    QWidget *m_recentHost = nullptr;
+    QVBoxLayout *m_recentLayout = nullptr;
     QLabel *m_themeValue = nullptr;
     QVector<QPair<QLabel *, Role>> m_labels;
 };

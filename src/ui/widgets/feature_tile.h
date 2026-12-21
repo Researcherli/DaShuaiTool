@@ -8,7 +8,7 @@ namespace dsto {
 
 class Module;
 
-/// 主页功能方块：正方形卡片，上方图标、下方名称。
+/// 主页模块卡片：图标徽章 + 标题 + 分类 + 说明，点击进入对应功能视图。
 /// 由 Module 数据驱动，新增模块会自动出现在主页。
 class FeatureTile : public GlassCard
 {
@@ -28,6 +28,8 @@ private:
     Module *m_module = nullptr;
     QWidget *m_iconTile = nullptr;
     QLabel *m_title = nullptr;
+    QLabel *m_category = nullptr;
+    QLabel *m_arrow = nullptr;
 };
 
 } // namespace dsto

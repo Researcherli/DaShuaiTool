@@ -51,6 +51,7 @@ public:
     void zoomFont(int delta);
     void loadSettings();
     void saveSettings();
+    void refreshTheme();
 
 signals:
     void stateChanged();

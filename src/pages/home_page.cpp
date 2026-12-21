@@ -4,16 +4,21 @@
 #include "app/theme.h"
 #include "core/module.h"
 #include "core/module_registry.h"
+#include "core/settings_store.h"
 #include "ui/widgets/feature_tile.h"
 #include "ui/widgets/glass_card.h"
 #include "ui/widgets/pill_button.h"
 #include "ui/widgets/section_header.h"
 
 #include <QAbstractAnimation>
+#include <QAbstractButton>
 #include <QCoreApplication>
 #include <QDate>
+#include <QFontMetrics>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLayoutItem>
 #include <QLocale>
 #include <QPainter>
 #include <QPainterPath>
@@ -23,13 +28,14 @@
 #include <QTime>
 #include <QVBoxLayout>
 
+#include <functional>
 #include <utility>
 
 namespace dsto {
 namespace {
 
 const QColor kWhite(255, 255, 255);
-const QColor kViolet(0xA8, 0x55, 0xF7);
+const QColor kViolet(0x8B, 0x5C, 0xF6);
 
 QString greetingText()
 {
@@ -51,6 +57,13 @@ QString todayText()
     return locale.toString(QDate::currentDate(), QStringLiteral("M月d日 dddd"));
 }
 
+QColor moduleTint(const Module *module)
+{
+    if (module && module->tint().isValid())
+        return module->tint();
+    return Theme::instance().palette().accent;
+}
+
 /// Hero 右侧的抽象装饰：同心圆环 + 柔光球 + 中心图标
 class HeroArtwork : public QWidget
 {
@@ -59,7 +72,7 @@ public:
         : QWidget(parent)
     {
         setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        setMinimumSize(180, 160);
+        setMinimumSize(190, 156);
         connect(&Theme::instance(), &Theme::changed, this, qOverload<>(&QWidget::update));
     }
 
@@ -67,6 +80,7 @@ protected:
     void paintEvent(QPaintEvent *) override
     {
         const Palette &palette = Theme::instance().palette();
+        const bool dark = palette.window.lightness() < 128;
 
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
@@ -77,24 +91,24 @@ protected:
         // 同心圆环
         painter.setBrush(Qt::NoBrush);
         for (int i = 0; i < 3; ++i) {
-            const qreal radius = unit * (0.72 + i * 0.20);
+            const qreal radius = unit * (0.70 + i * 0.20);
             QColor ring = palette.accent;
-            ring.setAlphaF(0.18 - i * 0.05);
+            ring.setAlphaF(dark ? (0.20 - i * 0.055) : (0.22 - i * 0.06));
             painter.setPen(QPen(ring, 1.0));
             painter.drawEllipse(center, radius, radius);
         }
 
         // 柔光
-        QRadialGradient halo(center, unit * 0.85);
+        QRadialGradient halo(center, unit * 0.88);
         QColor inner = palette.accent;
-        inner.setAlphaF(0.30);
+        inner.setAlphaF(dark ? 0.30 : 0.18);
         QColor outer = palette.accent;
         outer.setAlphaF(0.0);
         halo.setColorAt(0.0, inner);
         halo.setColorAt(1.0, outer);
         painter.setPen(Qt::NoPen);
         painter.setBrush(halo);
-        painter.drawEllipse(center, unit * 0.85, unit * 0.85);
+        painter.drawEllipse(center, unit * 0.88, unit * 0.88);
 
         // 中心圆盘
         const qreal discRadius = unit * 0.46;
@@ -104,11 +118,12 @@ protected:
         path.addEllipse(disc);
 
         QLinearGradient discGradient(disc.topLeft(), disc.bottomRight());
-        discGradient.setColorAt(0.0, Theme::withAlpha(palette.accent, 0.26));
-        discGradient.setColorAt(1.0, Theme::withAlpha(kViolet, 0.14));
+        discGradient.setColorAt(0.0, Theme::withAlpha(palette.accent, dark ? 0.30 : 0.24));
+        discGradient.setColorAt(1.0, Theme::withAlpha(kViolet, dark ? 0.16 : 0.12));
         painter.fillPath(path, discGradient);
 
-        painter.setPen(QPen(Theme::withAlpha(kWhite, 0.20), 1.0));
+        painter.setPen(QPen(Theme::withAlpha(dark ? kWhite : palette.accent, dark ? 0.22 : 0.20),
+                            1.0));
         painter.drawPath(path);
 
         const QPixmap pixmap = icons::pixmap(QStringLiteral("sparkles"), palette.text, 30);
@@ -121,9 +136,9 @@ protected:
 
         // 两个小光点，打破对称
         painter.setPen(Qt::NoPen);
-        painter.setBrush(Theme::withAlpha(palette.accent, 0.55));
+        painter.setBrush(Theme::withAlpha(palette.accent, 0.60));
         painter.drawEllipse(QPointF(center.x() + unit * 0.72, center.y() - unit * 0.46), 3.0, 3.0);
-        painter.setBrush(Theme::withAlpha(palette.accent, 0.30));
+        painter.setBrush(Theme::withAlpha(palette.accent, 0.34));
         painter.drawEllipse(QPointF(center.x() - unit * 0.80, center.y() + unit * 0.34), 2.0, 2.0);
     }
 };
@@ -137,8 +152,8 @@ public:
         : QWidget(parent)
     {
         auto *layout = new QVBoxLayout(this);
-        layout->setContentsMargins(0, 18, 0, 18);
-        layout->setSpacing(7);
+        layout->setContentsMargins(0, 6, 0, 6);
+        layout->setSpacing(5);
 
         layout->addStretch(1);
 
@@ -147,12 +162,12 @@ public:
         layout->addWidget(icon);
 
         auto *titleLabel = new QLabel(title, this);
-        titleLabel->setFont(uiFont(13, QFont::Medium));
+        titleLabel->setFont(uiFont(12, QFont::Medium));
         titleLabel->setAlignment(Qt::AlignCenter);
         layout->addWidget(titleLabel);
 
         auto *hintLabel = new QLabel(hint, this);
-        hintLabel->setFont(uiFont(12));
+        hintLabel->setFont(uiFont(11));
         hintLabel->setAlignment(Qt::AlignCenter);
         hintLabel->setWordWrap(true);
         layout->addWidget(hintLabel);
@@ -161,7 +176,7 @@ public:
 
         auto apply = [icon, titleLabel, hintLabel, iconName]() {
             const Palette &palette = Theme::instance().palette();
-            icon->setPixmap(icons::pixmap(iconName, palette.textFaint, 26));
+            icon->setPixmap(icons::pixmap(iconName, palette.textFaint, 24));
 
             QPalette titlePalette = titleLabel->palette();
             titlePalette.setColor(QPalette::WindowText, palette.textMuted);
@@ -177,6 +192,101 @@ public:
     }
 };
 
+/// 最近使用行：图标 + 工具名 + 分类 + 箭头
+class RecentRow : public QAbstractButton
+{
+public:
+    RecentRow(Module *module, QWidget *parent = nullptr)
+        : QAbstractButton(parent)
+        , m_module(module)
+    {
+        setFixedHeight(34);
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::NoFocus);
+        setAttribute(Qt::WA_Hover, true);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        if (module)
+            setToolTip(module->description());
+
+        connect(this, &QAbstractButton::clicked, this, [this]() {
+            if (onActivate && m_module)
+                onActivate(m_module->id());
+        });
+        connect(&Theme::instance(), &Theme::changed, this, qOverload<>(&QWidget::update));
+    }
+
+    std::function<void(const QString &)> onActivate;
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        if (!m_module)
+            return;
+
+        const Palette &palette = Theme::instance().palette();
+        const bool dark = palette.window.lightness() < 128;
+
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        const QRectF box = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        QPainterPath path;
+        path.addRoundedRect(box, 10.0, 10.0);
+        if (underMouse()) {
+            painter.fillPath(path, dark ? Theme::withAlpha(kWhite, 0.06)
+                                        : Theme::withAlpha(QColor(12, 16, 26), 0.045));
+        }
+
+        const QColor tint = moduleTint(m_module);
+        const QRectF badge(4.0, (height() - 26.0) / 2.0, 26.0, 26.0);
+        QPainterPath badgePath;
+        badgePath.addRoundedRect(badge, 8.0, 8.0);
+        painter.fillPath(badgePath, Theme::withAlpha(tint, 0.16));
+        painter.setPen(QPen(Theme::withAlpha(tint, 0.28), 1.0));
+        painter.drawPath(badgePath);
+
+        const QPixmap icon = icons::pixmap(m_module->iconName(), tint, 15);
+        if (!icon.isNull()) {
+            const QSize logical = icon.deviceIndependentSize().toSize();
+            painter.drawPixmap(QPoint(qRound(badge.center().x() - logical.width() / 2.0),
+                                      qRound(badge.center().y() - logical.height() / 2.0)),
+                               icon);
+        }
+
+        const QFont titleFont = uiFont(12, QFont::DemiBold);
+        const QFontMetrics metrics(titleFont);
+        painter.setFont(titleFont);
+        painter.setPen(palette.text);
+        const QRectF titleRect(40.0, 0.0, qMax(10.0, width() - 40.0 - 30.0), height());
+        painter.drawText(titleRect, Qt::AlignLeft | Qt::AlignVCenter,
+                         metrics.elidedText(m_module->title(), Qt::ElideRight,
+                                            int(titleRect.width())));
+
+        const QPixmap arrow = icons::pixmap(QStringLiteral("chevron-right"), palette.textFaint, 13);
+        if (!arrow.isNull()) {
+            const QSize logical = arrow.deviceIndependentSize().toSize();
+            painter.drawPixmap(QPoint(width() - 10 - logical.width(),
+                                      (height() - logical.height()) / 2),
+                               arrow);
+        }
+    }
+
+    void enterEvent(QEnterEvent *event) override
+    {
+        QAbstractButton::enterEvent(event);
+        update();
+    }
+
+    void leaveEvent(QEvent *event) override
+    {
+        QAbstractButton::leaveEvent(event);
+        update();
+    }
+
+private:
+    Module *m_module = nullptr;
+};
+
 } // namespace
 
 HomePage::HomePage(QWidget *parent)
@@ -184,6 +294,7 @@ HomePage::HomePage(QWidget *parent)
 {
     build();
     refreshTheme();
+    refreshRecent();
 
     // 避免首个可聚焦控件把滚动区域带到中间
     if (m_scroll)
@@ -211,16 +322,16 @@ void HomePage::build()
 
     m_content = new QWidget(m_scroll);
     m_contentLayout = new QVBoxLayout(m_content);
-    m_contentLayout->setContentsMargins(metrics.pagePadding, 6, metrics.pagePadding + 4, 26);
-    m_contentLayout->setSpacing(metrics.gapLg);
+    m_contentLayout->setContentsMargins(metrics.pagePadding, 6, metrics.pagePadding + 4, 24);
+    m_contentLayout->setSpacing(18);
     m_scroll->setWidget(m_content);
 
     // ------------------------------------------------------------ 欢迎区
     auto *hero = new GlassCard(m_content);
     hero->setRadius(22);
-    hero->setContentMargins(QMargins(32, 26, 24, 26));
+    hero->setContentMargins(QMargins(32, 22, 24, 22));
     hero->setSpacing(0);
-    hero->setMinimumHeight(188);
+    hero->setMinimumHeight(174);
 
     auto *heroRow = new QHBoxLayout;
     heroRow->setContentsMargins(0, 0, 0, 0);
@@ -230,31 +341,36 @@ void HomePage::build()
     textColumn->setContentsMargins(0, 0, 0, 0);
     textColumn->setSpacing(0);
 
-    auto *eyebrow = makeLabel(todayText(), 11, QFont::DemiBold, Role::Faint);
+    auto *eyebrow = makeLabel(QStringLiteral("%1 · DaSTo 工作台").arg(todayText()), 11,
+                              QFont::DemiBold, Role::Faint);
     QFont eyebrowFont = eyebrow->font();
     eyebrowFont.setLetterSpacing(QFont::AbsoluteSpacing, 0.8);
     eyebrow->setFont(eyebrowFont);
     textColumn->addWidget(eyebrow);
-    textColumn->addSpacing(12);
+    textColumn->addSpacing(10);
 
-    textColumn->addWidget(makeLabel(greetingText(), 26, QFont::Bold, Role::Text));
-    textColumn->addSpacing(9);
+    textColumn->addWidget(makeLabel(greetingText(), 27, QFont::Bold, Role::Text));
+    textColumn->addSpacing(8);
 
     auto *description = makeLabel(
-        QStringLiteral("DaSTo 把常用的小工具收进一个窗口。选一个模块开始，或者继续上次的进度。"),
+        QStringLiteral("把常用工具收进一个工作台，点击即可切换到单个功能视图，返回时回到工作台。"),
         13, QFont::Normal, Role::Muted);
     description->setWordWrap(true);
-    description->setMaximumWidth(560);
+    description->setMaximumWidth(600);
     textColumn->addWidget(description);
+    textColumn->addSpacing(8);
+
+    textColumn->addWidget(makeLabel(QStringLiteral("全窗口功能视图   ·   明暗双主题   ·   离线可用"), 11,
+                                    QFont::Normal, Role::Faint));
 
     textColumn->addStretch(1);
-    textColumn->addSpacing(20);
+    textColumn->addSpacing(16);
 
     auto *buttonRow = new QHBoxLayout;
     buttonRow->setContentsMargins(0, 0, 0, 0);
     buttonRow->setSpacing(12);
 
-    auto *browse = new PillButton(QStringLiteral("查看工具"), QStringLiteral("grid"), hero);
+    auto *browse = new PillButton(QStringLiteral("浏览工具"), QStringLiteral("grid"), hero);
     browse->setVariant(PillButton::Variant::Primary);
     connect(browse, &QAbstractButton::clicked, this, &HomePage::scrollToModules);
     buttonRow->addWidget(browse);
@@ -270,7 +386,7 @@ void HomePage::build()
     heroRow->addLayout(textColumn, 1);
 
     auto *artwork = new HeroArtwork(hero);
-    artwork->setFixedSize(236, 180);
+    artwork->setFixedSize(222, 166);
     heroRow->addWidget(artwork, 0, Qt::AlignVCenter);
 
     hero->body()->addLayout(heroRow);
@@ -280,50 +396,63 @@ void HomePage::build()
     m_moduleSection = new QWidget(m_content);
     auto *sectionLayout = new QVBoxLayout(m_moduleSection);
     sectionLayout->setContentsMargins(0, 0, 0, 0);
-    sectionLayout->setSpacing(14);
+    sectionLayout->setSpacing(12);
 
-    auto *header = new SectionHeader(QStringLiteral("工具"), QString(), m_moduleSection);
+    auto *header = new SectionHeader(QStringLiteral("工具"), QStringLiteral("点击卡片进入对应功能"),
+                                      m_moduleSection);
     sectionLayout->addWidget(header);
 
-    auto *moduleList = new QHBoxLayout;
-    moduleList->setContentsMargins(0, 0, 0, 0);
-    moduleList->setSpacing(14);
+    auto *grid = new QGridLayout;
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setHorizontalSpacing(12);
+    grid->setVerticalSpacing(12);
+
+    constexpr int columns = 3;
+    for (int c = 0; c < columns; ++c)
+        grid->setColumnStretch(c, 1);
 
     const QList<Module *> modules = ModuleRegistry::instance().homeModules();
-    for (Module *module : modules) {
-        auto *tile = new FeatureTile(module, m_moduleSection);
+    for (int i = 0; i < modules.size(); ++i) {
+        auto *tile = new FeatureTile(modules.at(i), m_moduleSection);
         connect(tile, &FeatureTile::activated, this, &HomePage::navigateRequested);
-        moduleList->addWidget(tile, 0, Qt::AlignLeft);
+        grid->addWidget(tile, i / columns, i % columns);
     }
-    moduleList->addStretch(1);
-    sectionLayout->addLayout(moduleList);
+    sectionLayout->addLayout(grid);
 
     m_contentLayout->addWidget(m_moduleSection);
 
     // ------------------------------------------------------------ 底部两栏
     auto *bottomRow = new QHBoxLayout;
     bottomRow->setContentsMargins(0, 0, 0, 0);
-    bottomRow->setSpacing(14);
+    bottomRow->setSpacing(12);
 
-    auto *activity = new GlassCard(m_content);
-    activity->setRadius(20);
-    activity->setContentMargins(QMargins(24, 20, 24, 20));
-    activity->setSpacing(10);
-    activity->setMaximumHeight(196);
-    activity->body()->addWidget(makeLabel(QStringLiteral("最近活动"), 14, QFont::DemiBold, Role::Text));
-    activity->body()->addWidget(new EmptyState(QStringLiteral("clock"), QStringLiteral("还没有记录"),
-                                               QStringLiteral("使用任意模块后，最近的操作会出现在这里"),
-                                               activity),
-                                1);
+    auto *recentCard = new GlassCard(m_content);
+    recentCard->setRadius(18);
+    recentCard->setContentMargins(QMargins(20, 14, 20, 14));
+    recentCard->setSpacing(8);
+    recentCard->setMinimumHeight(142);
+
+    auto *recentHeader = new QHBoxLayout;
+    recentHeader->setContentsMargins(0, 0, 0, 0);
+    recentHeader->setSpacing(8);
+    recentHeader->addWidget(makeLabel(QStringLiteral("最近使用"), 14, QFont::Bold, Role::Text));
+    recentHeader->addStretch(1);
+    recentCard->body()->addLayout(recentHeader);
+
+    m_recentHost = new QWidget(recentCard);
+    m_recentLayout = new QVBoxLayout(m_recentHost);
+    m_recentLayout->setContentsMargins(0, 0, 0, 0);
+    m_recentLayout->setSpacing(2);
+    recentCard->body()->addWidget(m_recentHost, 1);
 
     auto *overview = new GlassCard(m_content);
-    overview->setRadius(20);
-    overview->setContentMargins(QMargins(24, 20, 24, 22));
-    overview->setSpacing(13);
-    overview->setMaximumHeight(196);
-    overview->body()->addWidget(makeLabel(QStringLiteral("系统概览"), 14, QFont::DemiBold, Role::Text));
+    overview->setRadius(18);
+    overview->setContentMargins(QMargins(20, 14, 20, 16));
+    overview->setSpacing(6);
+    overview->setMinimumHeight(142);
+    overview->body()->addWidget(makeLabel(QStringLiteral("系统概览"), 14, QFont::Bold, Role::Text));
 
-    auto addInfoRow = [this, overview](const QString &key, QLabel *value) {
+    auto addRow = [this, overview](const QString &key, QLabel *value) {
         auto *row = new QWidget(overview);
         auto *layout = new QHBoxLayout(row);
         layout->setContentsMargins(0, 0, 0, 0);
@@ -335,25 +464,28 @@ void HomePage::build()
     };
 
     overview->body()->addWidget(
-        addInfoRow(QStringLiteral("版本"),
-                   makeLabel(QCoreApplication::applicationVersion(), 12, QFont::Medium, Role::Muted)));
+        addRow(QStringLiteral("版本"),
+               makeLabel(QCoreApplication::applicationVersion(), 12, QFont::Medium, Role::Muted)));
     overview->body()->addWidget(
-        addInfoRow(QStringLiteral("模块"), makeLabel(QStringLiteral("%1 个").arg(total), 12, QFont::Medium, Role::Muted)));
+        addRow(QStringLiteral("模块"),
+               makeLabel(QStringLiteral("%1 个").arg(total), 12, QFont::Medium, Role::Muted)));
 
-    m_themeValue = makeLabel(Theme::modeName(Theme::instance().mode()), 12, QFont::Medium, Role::Muted);
-    overview->body()->addWidget(addInfoRow(QStringLiteral("外观"), m_themeValue));
+    m_themeValue = makeLabel(Theme::modeName(Theme::instance().mode()), 12, QFont::Medium,
+                             Role::Muted);
+    overview->body()->addWidget(addRow(QStringLiteral("外观"), m_themeValue));
 
     overview->body()->addWidget(
-        addInfoRow(QStringLiteral("界面"), makeLabel(QStringLiteral("Qt %1").arg(QString::fromLatin1(qVersion())),
-                                                     12, QFont::Medium, Role::Muted)));
+        addRow(QStringLiteral("界面"),
+               makeLabel(QStringLiteral("Qt %1").arg(QString::fromLatin1(qVersion())), 12,
+                         QFont::Medium, Role::Muted)));
 
-    bottomRow->addWidget(activity, 2);
+    bottomRow->addWidget(recentCard, 2);
     bottomRow->addWidget(overview, 1);
     m_contentLayout->addLayout(bottomRow);
 
     // ------------------------------------------------------------ 页脚
-    auto *footer = makeLabel(QStringLiteral("DaSTo · 框架预览版 · 模块化设计与主题令牌驱动"),
-                             12, QFont::Normal, Role::Faint);
+    auto *footer = makeLabel(QStringLiteral("DaSTo · 一体化工作台 · 主题令牌驱动"), 11,
+                             QFont::Normal, Role::Faint);
     footer->setAlignment(Qt::AlignCenter);
     m_contentLayout->addWidget(footer);
     m_contentLayout->addStretch(1);
@@ -365,6 +497,44 @@ QLabel *HomePage::makeLabel(const QString &text, int pixelSize, QFont::Weight we
     label->setFont(uiFont(pixelSize, weight));
     m_labels.append({label, role});
     return label;
+}
+
+void HomePage::refreshRecent()
+{
+    if (!m_recentLayout || !m_recentHost)
+        return;
+
+    while (QLayoutItem *item = m_recentLayout->takeAt(0)) {
+        if (QWidget *widget = item->widget()) {
+            widget->hide();
+            widget->deleteLater();
+        }
+        delete item;
+    }
+
+    const QStringList recent = SettingsStore::instance()
+                                   .string(QStringLiteral("window/recentTools"))
+                                   .split(QLatin1Char(','), Qt::SkipEmptyParts);
+    int shown = 0;
+    for (const QString &id : recent) {
+        Module *module = ModuleRegistry::instance().find(id);
+        if (!module || shown >= 3)
+            continue;
+
+        auto *row = new RecentRow(module, m_recentHost);
+        row->onActivate = [this](const QString &moduleId) { emit navigateRequested(moduleId); };
+        m_recentLayout->addWidget(row);
+        ++shown;
+    }
+
+    if (shown == 0) {
+        auto *empty = new EmptyState(QStringLiteral("clock"), QStringLiteral("还没有记录"),
+                                      QStringLiteral("打开任意工具后，最近使用会出现在这里"),
+                                      m_recentHost);
+        m_recentLayout->addWidget(empty, 1);
+    } else {
+        m_recentLayout->addStretch(1);
+    }
 }
 
 void HomePage::refreshTheme()

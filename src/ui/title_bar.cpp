@@ -1,5 +1,6 @@
 #include "title_bar.h"
 
+#include "app/icons.h"
 #include "app/theme.h"
 #include "ui/widgets/icon_button.h"
 
@@ -40,6 +41,12 @@ TitleBar::TitleBar(QWidget *parent)
     m_back->setToolTip(QStringLiteral("返回"));
     m_back->setVisible(false);
     layout->addWidget(m_back, 0, Qt::AlignVCenter);
+
+    m_badge = new QLabel(this);
+    m_badge->setFixedSize(30, 30);
+    m_badge->setAlignment(Qt::AlignCenter);
+    m_badge->setVisible(false);
+    layout->addWidget(m_badge, 0, Qt::AlignVCenter);
 
     m_title = new QLabel(this);
     m_title->setFont(uiFont(16, QFont::Bold));
@@ -101,9 +108,37 @@ void TitleBar::setBackVisible(bool visible)
     m_back->setVisible(visible);
 }
 
+void TitleBar::setModuleBadge(const QString &iconName, const QColor &tint)
+{
+    m_badgeIcon = iconName;
+    m_badgeTint = tint;
+    applyBadgeStyle();
+    m_badge->setVisible(true);
+}
+
+void TitleBar::clearModuleBadge()
+{
+    m_badgeIcon.clear();
+    m_badgeTint = QColor();
+    m_badge->clear();
+    m_badge->setVisible(false);
+}
+
+void TitleBar::applyBadgeStyle()
+{
+    if (m_badgeIcon.isEmpty() || !m_badgeTint.isValid())
+        return;
+    m_badge->setPixmap(icons::pixmap(m_badgeIcon, m_badgeTint, 16));
+    m_badge->setStyleSheet(
+        QStringLiteral("QLabel { background-color: %1; border: 1px solid %2; border-radius: 9px; }")
+            .arg(Theme::withAlpha(m_badgeTint, 0.16).name(QColor::HexArgb),
+                 Theme::withAlpha(m_badgeTint, 0.30).name(QColor::HexArgb)));
+}
+
 void TitleBar::refreshTheme()
 {
     const Palette &palette = Theme::instance().palette();
+    applyBadgeStyle();
 
     QPalette titlePalette = m_title->palette();
     titlePalette.setColor(QPalette::WindowText, palette.text);

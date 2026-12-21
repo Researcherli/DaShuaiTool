@@ -38,12 +38,12 @@ struct Palette
 /// 设计令牌：尺寸与间距。
 struct Metrics
 {
-    int radiusWindow = 14;
-    int radiusCard = 18;
-    int radiusControl = 11;
-    int radiusSm = 8;
+    int radiusWindow = 16;
+    int radiusCard = 20;
+    int radiusControl = 12;
+    int radiusSm = 9;
     int sidebarWidth = 238;
-    int titleBarHeight = 58;
+    int titleBarHeight = 60;
     int pagePadding = 28;
     int gapXs = 6;
     int gapSm = 10;

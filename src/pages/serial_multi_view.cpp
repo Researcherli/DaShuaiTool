@@ -95,6 +95,7 @@ QString formatBytes(qint64 bytes)
 QPlainTextEdit *createLogView(QWidget *parent, const QString &placeholder, int fontSize)
 {
     auto *view = new QPlainTextEdit(parent);
+    view->setObjectName(QStringLiteral("serialLogView"));
     view->setReadOnly(true);
     view->setFrameShape(QFrame::NoFrame);
     view->setMaximumBlockCount(5000);
@@ -102,19 +103,6 @@ QPlainTextEdit *createLogView(QWidget *parent, const QString &placeholder, int f
     view->setFont(uiFont(fontSize));
     view->setPlaceholderText(placeholder);
     view->setAutoFillBackground(false);
-    view->setStyleSheet(QStringLiteral(
-        "QPlainTextEdit { background:#FFFFFF; border:none; }"
-        "QScrollBar:vertical { background:#FFFFFF; width:10px; margin:0; border:none; }"
-        "QScrollBar::handle:vertical { background:#D5D7DC; border-radius:3px; min-height:36px;"
-        " margin:2px; }"
-        "QScrollBar::handle:vertical:hover { background:#B9BCC3; }"
-        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }"
-        "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background:#FFFFFF; }"
-        "QScrollBar:horizontal { background:#FFFFFF; height:10px; margin:0; border:none; }"
-        "QScrollBar::handle:horizontal { background:#D5D7DC; border-radius:3px; min-width:36px;"
-        " margin:2px; }"
-        "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width:0; }"
-        "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background:#FFFFFF; }"));
     return view;
 }
 
@@ -185,6 +173,8 @@ SerialPortPanel::SerialPortPanel(int slot, QWidget *parent)
     loadSettings();
     updateStatusUi();
     updateStats();
+    refreshTheme();
+    connect(&Theme::instance(), &Theme::changed, this, &SerialPortPanel::refreshTheme);
 }
 
 SerialPortPanel::~SerialPortPanel()
@@ -248,16 +238,13 @@ QWidget *SerialPortPanel::buildConnectRow()
 
     m_statusLabel = new QLabel(QStringLiteral("● 未连接"), card);
     m_statusLabel->setFont(uiFont(11));
-    m_statusLabel->setStyleSheet(
-        QStringLiteral("QLabel { color:#6E7176; background:#F0F0F3; border-radius:9px;"
-                       " padding:3px 10px; }"));
     row->addWidget(m_statusLabel);
 
     card->body()->addLayout(row);
 
     m_errorLabel = new QLabel(card);
+    m_errorLabel->setObjectName(QStringLiteral("serialErrorLabel"));
     m_errorLabel->setFont(uiFont(11));
-    m_errorLabel->setStyleSheet(QStringLiteral("QLabel { color:#C82E39; }"));
     m_errorLabel->setWordWrap(true);
     m_errorLabel->setVisible(false);
     card->body()->addWidget(m_errorLabel);
@@ -279,23 +266,18 @@ QWidget *SerialPortPanel::buildReceiveCard()
     pageRow->setSpacing(2);
 
     auto *pageRule = new QFrame(card);
+    pageRule->setObjectName(QStringLiteral("serialPageRule"));
     pageRule->setFixedHeight(1);
-    pageRule->setStyleSheet(QStringLiteral("background:#ECECEF;"));
 
     m_pages = new QStackedWidget(card);
 
     auto addPage = [this, pageRow](const QString &text) {
         auto *button = new QPushButton(text, m_pageBar);
+        button->setObjectName(QStringLiteral("serialPageTab"));
         button->setCheckable(true);
         button->setCursor(Qt::PointingHandCursor);
         button->setFocusPolicy(Qt::NoFocus);
         button->setFixedHeight(28);
-        button->setStyleSheet(QStringLiteral(
-            "QPushButton { border:none; background:transparent; color:#6E7176;"
-            " font-size:12px; padding:0 10px; border-bottom:2px solid transparent; }"
-            "QPushButton:hover { color:#17181A; }"
-            "QPushButton:checked { color:#17181A; font-weight:600;"
-            " border-bottom-color:#0B84CC; }"));
         pageRow->addWidget(button);
         m_pageButtons.append(button);
         const int index = m_pageButtons.size() - 1;
@@ -330,8 +312,8 @@ QWidget *SerialPortPanel::buildReceiveCard()
     valueLayout->addWidget(m_valueLabel);
     m_emptyValueLabel = new QLabel(
         QStringLiteral("数值：收到形如 1,2,3 的行后，这里显示各通道最新值"), valuePage);
+    m_emptyValueLabel->setObjectName(QStringLiteral("serialMutedLabel"));
     m_emptyValueLabel->setFont(uiFont(12));
-    m_emptyValueLabel->setStyleSheet(QStringLiteral("QLabel { color:#8A8D92; }"));
     valueLayout->addWidget(m_emptyValueLabel);
     valueLayout->addStretch(1);
     m_pages->addWidget(valuePage);
@@ -356,8 +338,8 @@ QWidget *SerialPortPanel::buildReceiveCard()
     m_searchEdit->setFixedWidth(180);
 
     m_searchCount = new QLabel(QStringLiteral("0 匹配"), card);
+    m_searchCount->setObjectName(QStringLiteral("serialMutedLabel"));
     m_searchCount->setFont(uiFont(11));
-    m_searchCount->setStyleSheet(QStringLiteral("QLabel { color:#8A8D92; }"));
     m_searchCount->setMinimumWidth(52);
 
     auto *prevButton = new PillButton(QStringLiteral("上一个"), QString(), card);
@@ -406,8 +388,8 @@ QWidget *SerialPortPanel::buildReceiveCard()
     m_filterEdit->setMaximumWidth(150);
 
     m_statsLabel = new QLabel(card);
+    m_statsLabel->setObjectName(QStringLiteral("serialMutedLabel"));
     m_statsLabel->setFont(uiFont(11));
-    m_statsLabel->setStyleSheet(QStringLiteral("QLabel { color:#8A8D92; }"));
 
     auto *toolRow = new QHBoxLayout;
     toolRow->setContentsMargins(0, 0, 0, 0);
@@ -439,10 +421,10 @@ QWidget *SerialPortPanel::buildSendCard()
     sendRow->setSpacing(10);
 
     m_send = new QPlainTextEdit(card);
+    m_send->setObjectName(QStringLiteral("serialSendView"));
     m_send->setMinimumHeight(96);
     m_send->setPlaceholderText(QStringLiteral("发送内容（HEX 发送时用空格或逗号分隔字节）"));
     m_send->setFont(uiFont(13));
-    m_send->setStyleSheet(QStringLiteral("QPlainTextEdit { background:#FFFFFF; border:none; }"));
     sendRow->addWidget(m_send, 1);
 
     // 发送选项：三行，一眼能扫完
@@ -539,25 +521,18 @@ QWidget *SerialPortPanel::buildSendCard()
     actions->setSpacing(6);
 
     auto *sendButton = new QPushButton(QStringLiteral("发送"), card);
+    sendButton->setObjectName(QStringLiteral("serialSendButton"));
     sendButton->setMinimumWidth(138);
     sendButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
     sendButton->setCursor(Qt::PointingHandCursor);
-    sendButton->setStyleSheet(
-        QStringLiteral("QPushButton { background:#0B84CC; color:#FFFFFF; border:none;"
-                       " border-radius:8px; font-weight:600; font-size:14px; }"
-                       "QPushButton:hover { background:#0E93E0; }"
-                       "QPushButton:disabled { background:#F3F4F6; color:#9A9DA2; }"));
     connect(sendButton, &QPushButton::clicked, this, &SerialPortPanel::sendInput);
     actions->addWidget(sendButton, 1);
 
     auto *clearButton = new QPushButton(QStringLiteral("清空"), card);
+    clearButton->setObjectName(QStringLiteral("serialClearButton"));
     clearButton->setMinimumWidth(138);
     clearButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
     clearButton->setCursor(Qt::PointingHandCursor);
-    clearButton->setStyleSheet(
-        QStringLiteral("QPushButton { background:#FFFFFF; color:#6E7176;"
-                       " border:1px solid #E8E8EC; border-radius:8px; font-size:14px; }"
-                       "QPushButton:hover { background:#F5F6F8; }"));
     connect(clearButton, &QPushButton::clicked, this, &SerialPortPanel::clearAll);
     actions->addWidget(clearButton, 1);
 
@@ -671,16 +646,53 @@ void SerialPortPanel::updateStatusUi()
         m_refreshButton->setEnabled(!open);
 
     if (m_statusLabel) {
+        const Palette &palette = Theme::instance().palette();
+        const bool dark = palette.window.lightness() < 128;
         m_statusLabel->setText(open ? QStringLiteral("● 已连接") : QStringLiteral("● 未连接"));
         m_statusLabel->setStyleSheet(
-            open ? QStringLiteral("QLabel { color:#0B8A5F; background:#E8F5EE; border-radius:9px;"
+            open ? QStringLiteral("QLabel { color:%1; background:%2; border-radius:9px;"
                                   " padding:3px 10px; }")
-                 : QStringLiteral("QLabel { color:#6E7176; background:#F0F0F3; border-radius:9px;"
-                                  " padding:3px 10px; }"));
+                       .arg(palette.success.name(QColor::HexRgb),
+                            Theme::withAlpha(palette.success, dark ? 0.16 : 0.10)
+                                .name(QColor::HexArgb))
+                 : QStringLiteral("QLabel { color:%1; background:%2; border-radius:9px;"
+                                  " padding:3px 10px; }")
+                       .arg(Theme::blend(palette.textMuted, palette.text, 0.18)
+                                .name(QColor::HexRgb),
+                            palette.surfaceSunken.name(QColor::HexArgb)));
     }
 
     if (m_statsLabel)
         updateStats();
+}
+
+void SerialPortPanel::refreshTheme()
+{
+    const Palette &palette = Theme::instance().palette();
+    const QColor placeholder = Theme::blend(palette.textMuted, palette.text, 0.15);
+
+    for (QPlainTextEdit *view : {m_receive, m_receiveHex, m_send}) {
+        if (!view)
+            continue;
+        QPalette p = view->palette();
+        p.setColor(QPalette::Text, palette.text);
+        p.setColor(QPalette::PlaceholderText, placeholder);
+        p.setColor(QPalette::Highlight, palette.accent);
+        p.setColor(QPalette::HighlightedText, palette.onAccent);
+        view->setPalette(p);
+    }
+
+    if (m_valueLabel) {
+        QPalette p = m_valueLabel->palette();
+        p.setColor(QPalette::WindowText, palette.text);
+        m_valueLabel->setPalette(p);
+    }
+
+    if (m_highlighter)
+        m_highlighter->setRules(loadHighlightRules());
+
+    updateStatusUi();
+    updatePageStyles();
 }
 
 void SerialPortPanel::resetCounters()

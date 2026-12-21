@@ -8,6 +8,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLayoutItem>
+#include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPropertyAnimation>
@@ -19,6 +20,25 @@ namespace dsto {
 namespace {
 
 const QColor kWhite(255, 255, 255);
+
+QLabel *makeSectionLabel(const QString &text, QWidget *parent)
+{
+    auto *label = new QLabel(text, parent);
+    QFont font = uiFont(10, QFont::DemiBold);
+    font.setLetterSpacing(QFont::AbsoluteSpacing, 0.9);
+    label->setFont(font);
+    label->setContentsMargins(12, 0, 0, 0);
+
+    auto apply = [label]() {
+        const Palette &palette = Theme::instance().palette();
+        QPalette p = label->palette();
+        p.setColor(QPalette::WindowText, palette.textFaint);
+        label->setPalette(p);
+    };
+    apply();
+    QObject::connect(&Theme::instance(), &Theme::changed, label, apply);
+    return label;
+}
 
 /// 品牌标记：圆角渐变方块 + 内嵌 logo
 class LogoMark : public QWidget
@@ -34,24 +54,30 @@ public:
 protected:
     void paintEvent(QPaintEvent *) override
     {
-        const Palette &palette = Theme::instance().palette();
-
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
 
         const QRectF box = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
         QPainterPath path;
-        path.addRoundedRect(box, 10.0, 10.0);
+        path.addRoundedRect(box, 11.0, 11.0);
 
         QLinearGradient gradient(box.topLeft(), box.bottomRight());
-        gradient.setColorAt(0.0, Theme::blend(palette.accent, kWhite, 0.22));
-        gradient.setColorAt(1.0, Theme::blend(palette.accent, QColor(0xA8, 0x55, 0xF7), 0.55));
+        gradient.setColorAt(0.0, QColor(0x1B, 0x4A, 0xD6));
+        gradient.setColorAt(0.55, QColor(0x1F, 0x8F, 0xEA));
+        gradient.setColorAt(1.0, QColor(0x45, 0xC6, 0xFA));
         painter.fillPath(path, gradient);
 
-        painter.setPen(QPen(Theme::withAlpha(kWhite, 0.22), 1.0));
+        // 顶部受光，和品牌图标保持同一层玻璃质感
+        QLinearGradient sheen(box.topLeft(), QPointF(box.left(), box.bottom()));
+        sheen.setColorAt(0.0, Theme::withAlpha(kWhite, 0.28));
+        sheen.setColorAt(0.48, Theme::withAlpha(kWhite, 0.03));
+        sheen.setColorAt(1.0, Qt::transparent);
+        painter.fillPath(path, sheen);
+
+        painter.setPen(QPen(Theme::withAlpha(kWhite, 0.24), 1.0));
         painter.drawPath(path);
 
-        const QPixmap pixmap = icons::pixmap(QStringLiteral("logo"), kWhite, 19);
+        const QPixmap pixmap = icons::pixmap(QStringLiteral("logo"), kWhite, 18);
         if (!pixmap.isNull()) {
             const QSize logical = pixmap.deviceIndependentSize().toSize();
             painter.drawPixmap(QPoint((width() - logical.width()) / 2,
@@ -60,6 +86,14 @@ protected:
         }
     }
 };
+
+/// 侧栏中的分类标题
+QLabel *makeGroupLabel(const QString &text, QWidget *parent)
+{
+    QLabel *label = makeSectionLabel(text, parent);
+    label->setContentsMargins(12, 8, 0, 2);
+    return label;
+}
 
 } // namespace
 
@@ -110,21 +144,28 @@ void SidebarItem::paintEvent(QPaintEvent *)
     painter.setRenderHint(QPainter::Antialiasing, true);
 
     const QRectF box = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    const qreal radius = Theme::instance().metrics().radiusControl;
     QPainterPath path;
-    path.addRoundedRect(box, Theme::instance().metrics().radiusControl, Theme::instance().metrics().radiusControl);
+    path.addRoundedRect(box, radius, radius);
 
     if (m_active) {
-        painter.fillPath(path, Theme::withAlpha(palette.accent, dark ? 0.17 : 0.12));
+        QLinearGradient fill(box.topLeft(), box.bottomRight());
+        fill.setColorAt(0.0, Theme::withAlpha(palette.accent, dark ? 0.21 : 0.14));
+        fill.setColorAt(1.0, Theme::withAlpha(palette.accent, dark ? 0.09 : 0.07));
+        painter.fillPath(path, fill);
+
+        painter.setPen(QPen(Theme::withAlpha(palette.accent, dark ? 0.26 : 0.18), 1.0));
+        painter.drawPath(path);
 
         // 左侧指示条
         QPainterPath bar;
-        const qreal barHeight = 16.0;
-        bar.addRoundedRect(QRectF(0.0, (height() - barHeight) / 2.0, 2.6, barHeight), 1.3, 1.3);
+        const qreal barHeight = 18.0;
+        bar.addRoundedRect(QRectF(0.0, (height() - barHeight) / 2.0, 3.0, barHeight), 1.5, 1.5);
         painter.fillPath(bar, palette.accent);
     } else if (m_hover > 0.01) {
-        painter.fillPath(path, Theme::withAlpha(kWhite, dark ? 0.055 * m_hover : 0.0));
+        painter.fillPath(path, Theme::withAlpha(kWhite, dark ? 0.06 * m_hover : 0.0));
         if (!dark)
-            painter.fillPath(path, Theme::withAlpha(QColor(12, 16, 26), 0.04 * m_hover));
+            painter.fillPath(path, Theme::withAlpha(QColor(12, 16, 26), 0.045 * m_hover));
     }
 
     const QColor foreground = m_active ? palette.accent
@@ -133,13 +174,13 @@ void SidebarItem::paintEvent(QPaintEvent *)
     const QPixmap pixmap = icons::pixmap(m_iconName, foreground, 18);
     if (!pixmap.isNull()) {
         const QSize logical = pixmap.deviceIndependentSize().toSize();
-        painter.drawPixmap(QPoint(12, (height() - logical.height()) / 2), pixmap);
+        painter.drawPixmap(QPoint(13, (height() - logical.height()) / 2), pixmap);
     }
 
     painter.setFont(uiFont(13, m_active ? QFont::DemiBold : QFont::Medium));
     painter.setPen(foreground);
 
-    const QRect textRect(38, 0, width() - 46, height());
+    const QRect textRect(40, 0, width() - 52, height());
     painter.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter, text());
 }
 
@@ -201,18 +242,20 @@ Sidebar::Sidebar(QWidget *parent)
     brandRow->addStretch(1);
     root->addLayout(brandRow);
 
-    root->addSpacing(26);
+    root->addSpacing(22);
 
-    // 导航：主页 + 工具（工具项由 populate 动态填充）
+    // 导航：工作区 + 工具分类（动态填充）
+    root->addWidget(makeSectionLabel(QStringLiteral("工作区"), this));
+    root->addSpacing(4);
     auto *homeItem = createItem(QStringLiteral("home"), QStringLiteral("home"),
                                 QStringLiteral("主页"));
     root->addWidget(homeItem);
 
-    root->addSpacing(6);
+    root->addSpacing(8);
 
     m_toolsLayout = new QVBoxLayout;
     m_toolsLayout->setContentsMargins(0, 0, 0, 0);
-    m_toolsLayout->setSpacing(4);
+    m_toolsLayout->setSpacing(3);
     root->addLayout(m_toolsLayout);
 
     root->addStretch(1);
@@ -278,20 +321,29 @@ SidebarItem *Sidebar::createItem(const QString &id, const QString &icon, const Q
 
 void Sidebar::populate(const QList<Module *> &modules)
 {
-    // 清空旧工具项（保留主页与设置）
+    // 清空旧工具项与分类标题（保留主页与设置）
     QLayoutItem *child = nullptr;
     while ((child = m_toolsLayout->takeAt(0)) != nullptr) {
         if (QWidget *widget = child->widget()) {
             const QString key = widget->property("moduleId").toString();
-            m_items.remove(key);
+            if (!key.isEmpty())
+                m_items.remove(key);
             widget->deleteLater();
         }
         delete child;
     }
 
+    QString currentCategory;
     for (Module *module : modules) {
+        const QString category = module->category();
+        if (category != currentCategory) {
+            m_toolsLayout->addWidget(makeGroupLabel(category, this));
+            currentCategory = category;
+        }
+
         SidebarItem *item = createItem(module->id(), module->iconName(), module->title());
         item->setProperty("moduleId", module->id());
+        item->setToolTip(module->description());
         m_toolsLayout->addWidget(item);
     }
 
@@ -331,14 +383,20 @@ void Sidebar::paintEvent(QPaintEvent *)
         painter.setClipPath(path);
     }
 
-    const QColor base = dark ? Theme::withAlpha(QColor(0, 0, 0), 0.18)
-                             : QColor(0xF2, 0xF2, 0xF5);
+    QLinearGradient base(0.0, 0.0, 0.0, height());
+    if (dark) {
+        base.setColorAt(0.0, QColor(4, 7, 13, 178));
+        base.setColorAt(1.0, QColor(8, 11, 18, 138));
+    } else {
+        base.setColorAt(0.0, QColor(0xED, 0xF0, 0xF6, 246));
+        base.setColorAt(1.0, QColor(0xF4, 0xF6, 0xFA, 246));
+    }
     painter.fillRect(rect(), base);
 
     // 右侧用极淡的渐变收边，替代生硬的 1px 分隔线
     QLinearGradient edge(width() - 16, 0, width(), 0);
     edge.setColorAt(0.0, Qt::transparent);
-    edge.setColorAt(1.0, Theme::withAlpha(palette.shadow, dark ? 0.12 : 0.05));
+    edge.setColorAt(1.0, Theme::withAlpha(palette.shadow, dark ? 0.16 : 0.07));
     painter.fillRect(QRectF(width() - 16, 0, 16, height()), edge);
 }
 

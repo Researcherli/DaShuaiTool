@@ -32,10 +32,16 @@ void Splash::paintEvent(QPaintEvent *)
     // 深色圆角底 + logo，与主界面同一套视觉
     const QRectF box = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
     QPainterPath path;
-    path.addRoundedRect(box, 30, 30);
-    painter.fillPath(path, QColor(0x0B, 0x0D, 0x12));
-    painter.setPen(QPen(QColor(255, 255, 255, 18), 1.0));
+    path.addRoundedRect(box, 32, 32);
+    painter.fillPath(path, QColor(0x08, 0x0A, 0x10));
+    painter.setPen(QPen(QColor(255, 255, 255, 22), 1.0));
     painter.drawPath(path);
+
+    // 顶部柔光
+    QLinearGradient sheen(box.topLeft(), QPointF(box.left(), box.bottom()));
+    sheen.setColorAt(0.0, QColor(76, 194, 255, 26));
+    sheen.setColorAt(0.55, Qt::transparent);
+    painter.fillPath(path, sheen);
 
     if (!m_logo.isNull()) {
         const QSize logical = m_logo.deviceIndependentSize().toSize();

@@ -12,7 +12,7 @@ namespace dsto {
 
 class Module;
 
-/// 侧边栏导航项：选中态为强调色铺底 + 左侧指示条。
+/// 侧边栏导航项：选中态为强调色渐变铺底 + 左侧指示条。
 class SidebarItem : public QAbstractButton
 {
     Q_OBJECT
@@ -43,7 +43,7 @@ private:
     QPropertyAnimation *m_animation = nullptr;
 };
 
-/// 左侧导航栏：Logo、分组、模块列表、底部入口。
+/// 左侧导航栏：Logo、分类分组、模块列表、底部入口。
 class Sidebar : public QWidget
 {
     Q_OBJECT

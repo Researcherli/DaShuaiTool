@@ -18,6 +18,9 @@ public:
     int order() const override { return 60; }
     QColor tint() const override { return QColor(0x38, 0xBD, 0xF8); }
     bool available() const override { return true; }
+    QString category() const override { return QStringLiteral("系统工具"); }
+    QSize preferredWindowSize() const override { return QSize(1140, 780); }
+    QSize minimumWindowSize() const override { return QSize(920, 620); }
 
     QWidget *createPage(QWidget *parent) override;
 };

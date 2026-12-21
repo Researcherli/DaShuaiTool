@@ -79,8 +79,24 @@ void Backdrop::rebuildCache()
     }
 
     if (!dark) {
-        // 浅色主题：中性灰白底，让白卡片浮起来
-        painter.fillRect(QRectF(0, 0, w, h), QColor(0xF7, 0xF7, 0xF9));
+        // 浅色主题：雾白底 + 极淡冷色氛围，让纯白卡片浮起来
+        painter.fillRect(QRectF(0, 0, w, h), QColor(0xF4, 0xF6, 0xFA));
+
+        const qreal unit = qMax(w, h);
+        paintGlow(painter, QPointF(w * 0.04, -h * 0.16), unit * 0.52, QColor(56, 132, 255, 20));
+        paintGlow(painter, QPointF(w * 1.04, -h * 0.04), unit * 0.42, QColor(14, 165, 233, 14));
+        paintGlow(painter, QPointF(w * 0.46, h * 1.12), unit * 0.50, QColor(139, 92, 246, 12));
+
+        QLinearGradient topLight(0.0, 0.0, 0.0, h * 0.45);
+        topLight.setColorAt(0.0, QColor(255, 255, 255, 150));
+        topLight.setColorAt(1.0, Qt::transparent);
+        painter.fillRect(QRectF(0, 0, w, h * 0.45), topLight);
+
+        QRadialGradient vignette(QPointF(w * 0.5, h * 0.45), unit * 0.8);
+        vignette.setColorAt(0.72, Qt::transparent);
+        vignette.setColorAt(1.0, QColor(15, 20, 28, 12));
+        painter.fillRect(QRectF(0, 0, w, h), vignette);
+
         m_cacheSize = size();
         m_cacheValid = true;
         return;
@@ -95,29 +111,22 @@ void Backdrop::rebuildCache()
 
     // 2. 光斑：左上靛蓝、右上青、底部紫罗兰（收在角落，中间保持干净）
     const qreal unit = qMax(w, h);
-    paintGlow(painter, QPointF(w * 0.06, -h * 0.18), unit * 0.56, palette.glowA);
-    paintGlow(painter, QPointF(w * 1.06, h * 0.00), unit * 0.44, palette.glowB);
-    paintGlow(painter, QPointF(w * 0.42, h * 1.16), unit * 0.56, palette.glowC);
+    paintGlow(painter, QPointF(w * 0.05, -h * 0.20), unit * 0.58, palette.glowA);
+    paintGlow(painter, QPointF(w * 1.06, h * 0.00), unit * 0.46, palette.glowB);
+    paintGlow(painter, QPointF(w * 0.44, h * 1.18), unit * 0.58, palette.glowC);
 
     // 3. 顶部极淡的受光，制造拱形高光
     QLinearGradient topLight(0.0, 0.0, 0.0, h * 0.45);
-    const QColor light = dark ? QColor(255, 255, 255, 10) : QColor(255, 255, 255, 120);
+    const QColor light = QColor(255, 255, 255, 11);
     topLight.setColorAt(0.0, light);
     topLight.setColorAt(1.0, Qt::transparent);
     painter.fillRect(QRectF(0, 0, w, h * 0.45), topLight);
 
     // 4. 边缘压暗，让内容区更聚焦
-    if (dark) {
-        QRadialGradient vignette(QPointF(w * 0.5, h * 0.45), qMax(w, h) * 0.75);
-        vignette.setColorAt(0.55, Qt::transparent);
-        vignette.setColorAt(1.0, QColor(0, 0, 0, 90));
-        painter.fillRect(QRectF(0, 0, w, h), vignette);
-    } else {
-        QRadialGradient vignette(QPointF(w * 0.5, h * 0.45), qMax(w, h) * 0.8);
-        vignette.setColorAt(0.72, Qt::transparent);
-        vignette.setColorAt(1.0, QColor(15, 20, 28, 12));
-        painter.fillRect(QRectF(0, 0, w, h), vignette);
-    }
+    QRadialGradient vignette(QPointF(w * 0.5, h * 0.45), qMax(w, h) * 0.75);
+    vignette.setColorAt(0.55, Qt::transparent);
+    vignette.setColorAt(1.0, QColor(0, 0, 0, 96));
+    painter.fillRect(QRectF(0, 0, w, h), vignette);
 
     m_cacheSize = size();
     m_cacheValid = true;

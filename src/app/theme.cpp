@@ -116,52 +116,52 @@ void Theme::rebuildPalette(bool dark)
     Palette p;
 
     if (dark) {
-        p.window = QColor(0x0B, 0x0D, 0x12);
-        p.windowAlt = QColor(0x0F, 0x12, 0x19);
-        p.surface = withAlpha(kWhite, 0.045);
-        p.surfaceRaised = withAlpha(kWhite, 0.075);
-        p.surfaceSunken = withAlpha(QColor(0, 0, 0), 0.22);
-        p.border = withAlpha(kWhite, 0.075);
-        p.borderStrong = withAlpha(kWhite, 0.14);
-        p.text = QColor(0xEE, 0xF0, 0xF6);
-        p.textMuted = QColor(0xB2, 0xBC, 0xCD);
-        p.textFaint = QColor(0x93, 0x9E, 0xB0);
-        p.accent = QColor(0x38, 0xBD, 0xF8);
-        p.accentHover = QColor(0x5F, 0xCE, 0xFB);
-        p.accentPressed = QColor(0x0E, 0xA5, 0xE9);
+        p.window = QColor(0x08, 0x0A, 0x10);
+        p.windowAlt = QColor(0x0D, 0x11, 0x19);
+        p.surface = withAlpha(kWhite, 0.05);
+        p.surfaceRaised = withAlpha(kWhite, 0.085);
+        p.surfaceSunken = withAlpha(QColor(0, 0, 0), 0.24);
+        p.border = withAlpha(kWhite, 0.085);
+        p.borderStrong = withAlpha(kWhite, 0.16);
+        p.text = QColor(0xF2, 0xF5, 0xFA);
+        p.textMuted = QColor(0xB4, 0xC0, 0xD2);
+        p.textFaint = QColor(0x8D, 0x9B, 0xB0);
+        p.accent = QColor(0x4C, 0xC2, 0xFF);
+        p.accentHover = QColor(0x72, 0xD4, 0xFF);
+        p.accentPressed = QColor(0x1F, 0xA9, 0xEA);
         p.accentSoft = withAlpha(p.accent, 0.16);
-        p.onAccent = QColor(0x06, 0x2B, 0x40);
-        p.glowA = withAlpha(QColor(0x4F, 0x46, 0xE5), 0.30);
-        p.glowB = withAlpha(QColor(0x06, 0xB6, 0xD4), 0.16);
-        p.glowC = withAlpha(QColor(0xA8, 0x55, 0xF7), 0.17);
-        p.success = QColor(0x3E, 0xD9, 0xA0);
-        p.warning = QColor(0xF6, 0xB8, 0x4C);
-        p.danger = QColor(0xFF, 0x6B, 0x6B);
-        p.shadow = withAlpha(QColor(0, 0, 0), 0.55);
+        p.onAccent = QColor(0x04, 0x20, 0x33);
+        p.glowA = withAlpha(QColor(0x4F, 0x46, 0xE5), 0.27);
+        p.glowB = withAlpha(QColor(0x0E, 0xA5, 0xC6), 0.13);
+        p.glowC = withAlpha(QColor(0x8B, 0x5C, 0xF6), 0.16);
+        p.success = QColor(0x43, 0xD9, 0xA3);
+        p.warning = QColor(0xF5, 0xB9, 0x55);
+        p.danger = QColor(0xFF, 0x6B, 0x7A);
+        p.shadow = withAlpha(QColor(0, 0, 0), 0.60);
     } else {
-        // 浅色：中性灰底 + 纯白卡片，层次靠底色与低反差边框，不再铺蓝色渐变
-        p.window = QColor(0xFF, 0xFF, 0xFF);
-        p.windowAlt = QColor(0xF7, 0xF7, 0xF9);
+        // 浅色：雾白底 + 纯白卡片，层次靠底色、细描边与极淡冷色氛围过渡
+        p.window = QColor(0xF4, 0xF6, 0xFA);
+        p.windowAlt = kWhite;
         p.surface = kWhite;
         p.surfaceRaised = kWhite;
-        p.surfaceSunken = QColor(0xF2, 0xF2, 0xF5);
-        p.border = QColor(0xE8, 0xE8, 0xEC);
-        p.borderStrong = QColor(0xD6, 0xD6, 0xDD);
-        p.text = QColor(0x17, 0x18, 0x1A);
-        p.textMuted = QColor(0x4A, 0x4D, 0x52);
-        p.textFaint = QColor(0x6E, 0x71, 0x76);
-        p.accent = QColor(0x0B, 0x84, 0xCC);
-        p.accentHover = QColor(0x0E, 0xA5, 0xE9);
-        p.accentPressed = QColor(0x08, 0x6A, 0xA6);
+        p.surfaceSunken = QColor(0xEE, 0xF1, 0xF6);
+        p.border = QColor(0xE2, 0xE7, 0xEF);
+        p.borderStrong = QColor(0xCA, 0xD3, 0xE0);
+        p.text = QColor(0x12, 0x17, 0x22);
+        p.textMuted = QColor(0x4A, 0x55, 0x67);
+        p.textFaint = QColor(0x7B, 0x86, 0x99);
+        p.accent = QColor(0x0B, 0x7F, 0xD4);
+        p.accentHover = QColor(0x17, 0x95, 0xEC);
+        p.accentPressed = QColor(0x07, 0x66, 0xAD);
         p.accentSoft = withAlpha(p.accent, 0.10);
         p.onAccent = kWhite;
         p.glowA = QColor(0, 0, 0, 0);
         p.glowB = QColor(0, 0, 0, 0);
         p.glowC = QColor(0, 0, 0, 0);
-        p.success = QColor(0x0B, 0x8A, 0x5F);
-        p.warning = QColor(0xB9, 0x66, 0x00);
-        p.danger = QColor(0xC8, 0x2E, 0x39);
-        p.shadow = withAlpha(QColor(0x1A, 0x22, 0x2E), 0.14);
+        p.success = QColor(0x0E, 0x8F, 0x62);
+        p.warning = QColor(0xB4, 0x6A, 0x00);
+        p.danger = QColor(0xC9, 0x34, 0x3F);
+        p.shadow = withAlpha(QColor(0x1A, 0x22, 0x32), 0.16);
     }
 
     m_palette = p;
@@ -213,6 +213,37 @@ QString Theme::styleSheet() const
                   QString::number(m.radiusControl),
                   cssColor(p.text),
                   cssColor(p.accentSoft));
+
+    // 消息框跟随主题，避免暗色界面里弹出系统灰白窗口
+    const bool dark = p.window.lightness() < 128;
+    const QColor boxBg = dark ? QColor(0x11, 0x15, 0x1F) : QColor(0xFF, 0xFF, 0xFF);
+    const QColor boxButton = dark ? QColor(0x20, 0x27, 0x36) : QColor(0xF1, 0xF4, 0xF8);
+    const QColor boxButtonHover = dark ? QColor(0x2B, 0x34, 0x46) : QColor(0xE6, 0xEA, 0xF1);
+    s += QStringLiteral(
+             "QMessageBox { background-color: %1; }"
+             "QMessageBox QLabel { color: %2; background: transparent; }"
+             "QMessageBox QPushButton { background-color: %3; color: %2; border: 1px solid %4;"
+             " border-radius: 8px; padding: 6px 18px; min-width: 68px; }"
+             "QMessageBox QPushButton:hover { background-color: %5; }"
+             "QMessageBox QPushButton:default { background-color: %6; color: %7; border-color: %6;"
+             " font-weight: 600; }"
+             "QMessageBox QPushButton:default:hover { background-color: %8; border-color: %8; }"
+             "QInputDialog { background-color: %1; }"
+             "QInputDialog QLabel { color: %2; }"
+             "QInputDialog QLineEdit { background-color: %9; color: %2; border: 1px solid %4;"
+             " border-radius: 8px; padding: 5px 8px; selection-background-color: %6; }"
+             "QInputDialog QPushButton { background-color: %3; color: %2; border: 1px solid %4;"
+             " border-radius: 8px; padding: 6px 16px; min-width: 64px; }"
+             "QInputDialog QPushButton:hover { background-color: %5; }")
+             .arg(cssColor(boxBg),
+                  cssColor(p.text),
+                  cssColor(boxButton),
+                  cssColor(p.border),
+                  cssColor(boxButtonHover),
+                  cssColor(p.accent),
+                  cssColor(p.onAccent),
+                  cssColor(p.accentHover),
+                  cssColor(p.surfaceSunken));
 
     return s;
 }

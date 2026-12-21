@@ -15,9 +15,12 @@ public:
         return QStringLiteral("通过 USB3 控制充电协议板，并实时显示 VBUS、CC1/CC2、D+/D- 电压曲线。");
     }
     QString iconName() const override { return QStringLiteral("zap"); }
-    int order() const override { return 75; }
+    int order() const override { return 72; }
     QColor tint() const override { return QColor(0xF5, 0x9E, 0x0B); }
     bool available() const override { return true; }
+    QString category() const override { return QStringLiteral("开发调试"); }
+    QSize preferredWindowSize() const override { return QSize(1340, 850); }
+    QSize minimumWindowSize() const override { return QSize(1160, 720); }
 
     QWidget *createPage(QWidget *parent) override;
 };

@@ -15,9 +15,12 @@ public:
         return QStringLiteral("HEX / DEC / OCT / BIN 互转，按位编辑、位域提取与位运算。");
     }
     QString iconName() const override { return QStringLiteral("hash"); }
-    int order() const override { return 70; }
+    int order() const override { return 61; }
     QColor tint() const override { return QColor(0x8B, 0x5C, 0xF6); }
     bool available() const override { return true; }
+    QString category() const override { return QStringLiteral("系统工具"); }
+    QSize preferredWindowSize() const override { return QSize(1120, 780); }
+    QSize minimumWindowSize() const override { return QSize(920, 640); }
 
     QWidget *createPage(QWidget *parent) override;
 };

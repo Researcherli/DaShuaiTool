@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QWidget>
 
 class QLabel;
@@ -23,9 +24,13 @@ public:
     /// 设置等独立界面下显示返回按钮
     void setBackVisible(bool visible);
 
+    /// 模块功能视图下显示模块徽标
+    void setModuleBadge(const QString &iconName, const QColor &tint);
+    void clearModuleBadge();
+
     void refreshTheme();
 
-    static constexpr int kHeight = 62;
+    static constexpr int kHeight = 60;
 
 signals:
     void minimizeRequested();
@@ -40,8 +45,12 @@ protected:
 
 private:
     void cycleTheme();
+    void applyBadgeStyle();
 
     IconButton *m_back = nullptr;
+    QLabel *m_badge = nullptr;
+    QString m_badgeIcon;
+    QColor m_badgeTint;
     QLabel *m_title = nullptr;
     QLabel *m_subtitle = nullptr;
     IconButton *m_theme = nullptr;

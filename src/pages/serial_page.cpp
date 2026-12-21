@@ -64,20 +64,28 @@ public:
         painter->setRenderHint(QPainter::Antialiasing, true);
 
         const QRect row = option.rect.adjusted(2, 2, -2, -2);
+        const Palette &palette = Theme::instance().palette();
+        const bool dark = palette.window.lightness() < 128;
         const bool selected = option.state & QStyle::State_Selected;
-        if (selected)
-            painter->fillRect(row, QColor(0xE8, 0xF0, 0xFB));
-        else if (option.state & QStyle::State_MouseOver)
-            painter->fillRect(row, QColor(0xF4, 0xF5, 0xF8));
+        if (selected) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(Theme::withAlpha(palette.accent, dark ? 0.18 : 0.12));
+            painter->drawRoundedRect(row, 8, 8);
+        } else if (option.state & QStyle::State_MouseOver) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(dark ? Theme::withAlpha(QColor(255, 255, 255), 0.06)
+                                   : QColor(0xF4, 0xF5, 0xF8));
+            painter->drawRoundedRect(row, 8, 8);
+        }
 
         // 序号徽标
         const int number = index.row() + 1;
         const QRect badge(row.left() + 6, row.center().y() - kBadgeSize / 2, kBadgeSize,
                           kBadgeSize);
         painter->setPen(Qt::NoPen);
-        painter->setBrush(QColor(0xE3, 0xEF, 0xFB));
+        painter->setBrush(palette.accentSoft);
         painter->drawRoundedRect(badge, 5, 5);
-        painter->setPen(QColor(0x0B, 0x84, 0xCC));
+        painter->setPen(palette.accent);
         painter->setFont(uiFont(10, QFont::DemiBold));
         painter->drawText(badge, Qt::AlignCenter, QString::number(number));
 
@@ -93,7 +101,7 @@ public:
             const QRect labelRect(textRect.right() - labelWidth, textRect.top(), labelWidth,
                                   textRect.height());
             painter->setFont(labelFont);
-            painter->setPen(QColor(0x8A, 0x8D, 0x92));
+            painter->setPen(palette.textFaint);
             painter->drawText(labelRect, Qt::AlignVCenter | Qt::AlignRight,
                               labelMetrics.elidedText(label, Qt::ElideRight, labelWidth));
         }
@@ -102,7 +110,7 @@ public:
         const QFontMetrics commandMetrics(commandFont);
         const int commandWidth = qMax(10, textRect.width() - labelWidth - 6);
         painter->setFont(commandFont);
-        painter->setPen(QColor(0x17, 0x18, 0x1A));
+        painter->setPen(palette.text);
         painter->drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft,
                           commandMetrics.elidedText(command, Qt::ElideRight, commandWidth));
 
@@ -129,6 +137,9 @@ SerialPage::SerialPage(QWidget *parent)
                            .split(QLatin1Char('\n'), Qt::SkipEmptyParts);
 
     build();
+    refreshTheme();
+
+    connect(&Theme::instance(), &Theme::changed, this, &SerialPage::refreshTheme);
 
     loadCommands();
     rebuildCommandList();
@@ -145,26 +156,6 @@ SerialPage::~SerialPage() = default;
 
 void SerialPage::build()
 {
-    setStyleSheet(QStringLiteral(R"(
-        QPushButton#serialMenuButton {
-            background: #F5F6F8;
-            border: 1px solid #E8E8EC;
-            border-radius: 8px;
-            padding: 0 12px;
-            font-size: 13px;
-            font-weight: 600;
-            color: #17181A;
-        }
-        QPushButton#serialMenuButton:hover { background: #EEF0F3; }
-        QPushButton#serialMenuButton:checked {
-            background: #E3EFFB;
-            border-color: #0B84CC;
-            color: #0B84CC;
-        }
-        QSplitter::handle { background: transparent; }
-        QSplitter::handle:horizontal { width: 8px; }
-    )"));
-
     const Metrics &metrics = Theme::instance().metrics();
 
     auto *root = new QVBoxLayout(this);
@@ -224,13 +215,10 @@ QWidget *SerialPage::buildSerialTabBar()
     m_tabLayout = row;
 
     m_addTabButton = new QPushButton(QStringLiteral("+"), wrapper);
+    m_addTabButton->setObjectName(QStringLiteral("serialAddTab"));
     m_addTabButton->setFixedSize(26, 26);
     m_addTabButton->setCursor(Qt::PointingHandCursor);
     m_addTabButton->setToolTip(QStringLiteral("添加串口（最多 4 个）"));
-    m_addTabButton->setStyleSheet(
-        QStringLiteral("QPushButton { background:#FFFFFF; border:1px solid #E8E8EC;"
-                       " border-radius:8px; font-size:15px; font-weight:600; color:#17181A; }"
-                       "QPushButton:hover { background:#EEF0F3; }"));
     connect(m_addTabButton, &QPushButton::clicked, this, [this]() { addSerialPanel(); });
 
     row->addWidget(m_addTabButton);
@@ -240,25 +228,24 @@ QWidget *SerialPage::buildSerialTabBar()
 
 QWidget *SerialPage::buildMenuCard()
 {
-    auto *menuCard = new QWidget(this);
+    auto *menuCard = new GlassCard(this);
     menuCard->setObjectName(QStringLiteral("serialMenuBar"));
-    menuCard->setAttribute(Qt::WA_StyledBackground, true);
-    menuCard->setStyleSheet(QStringLiteral("QWidget#serialMenuBar {"
-                                           " background:#FFFFFF; border:1px solid #E8E8EC;"
-                                           " border-radius:14px; }"));
+    menuCard->setRadius(14);
+    menuCard->setContentMargins(QMargins(10, 4, 10, 4));
+    menuCard->setSpacing(0);
 
-    auto *menuRow = new QHBoxLayout(menuCard);
-    menuRow->setContentsMargins(12, 6, 12, 6);
-    menuRow->setSpacing(6);
+    auto *menuRow = new QHBoxLayout;
+    menuRow->setContentsMargins(0, 0, 0, 0);
+    menuRow->setSpacing(4);
 
-    const QColor iconColor = Theme::instance().palette().text;
     auto makeMenuButton = [&](const QString &text, const QString &iconName, bool checkable) {
         auto *button = new QPushButton(text, menuCard);
         button->setObjectName(QStringLiteral("serialMenuButton"));
+        button->setProperty("iconName", iconName);
         button->setFixedHeight(28);
         button->setCursor(Qt::PointingHandCursor);
         button->setCheckable(checkable);
-        button->setIcon(icons::icon(iconName, iconColor, 16));
+        button->setIcon(icons::icon(iconName, Theme::instance().palette().text, 16));
         button->setIconSize(QSize(15, 15));
         return button;
     };
@@ -309,6 +296,7 @@ QWidget *SerialPage::buildMenuCard()
     });
     menuRow->addWidget(settingsButton);
 
+    menuCard->body()->addLayout(menuRow);
     return menuCard;
 }
 
@@ -415,8 +403,8 @@ QWidget *SerialPage::buildCommandPanel()
     panel->body()->addWidget(m_commandList, 1);
 
     auto *hint = new QLabel(QStringLiteral("双击发送 · 右键编辑/删除 · 拖拽排序"), panel);
+    hint->setObjectName(QStringLiteral("serialMutedLabel"));
     hint->setFont(uiFont(11));
-    hint->setStyleSheet(QStringLiteral("QLabel { color:#8A8D92; }"));
 
     m_sendCommandButton = new PillButton(QStringLiteral("发送选中"), QStringLiteral("arrow-up-right"),
                                          panel);
@@ -488,14 +476,11 @@ void SerialPage::addSerialPanel()
     mainButton->setStyleSheet(
         QStringLiteral("QPushButton { border:none; background:transparent; font-weight:600;"
                        " font-size:12px; padding:0; }"));
-
     auto *closeButton = new QPushButton(QStringLiteral("×"), card);
+    closeButton->setObjectName(QStringLiteral("serialTabClose"));
     closeButton->setFlat(true);
     closeButton->setFixedSize(18, 18);
     closeButton->setCursor(Qt::PointingHandCursor);
-    closeButton->setStyleSheet(
-        QStringLiteral("QPushButton { border:none; background:transparent; color:#8A8D92;"
-                       " font-size:12px; } QPushButton:hover { color:#C82E39; }"));
 
     cardLayout->addWidget(mainButton);
     cardLayout->addWidget(closeButton);
@@ -535,13 +520,27 @@ void SerialPage::switchToSerialPanel(SerialPortPanel *panel)
         return;
 
     m_serialStack->setCurrentIndex(index);
+    updateTabStyles();
+}
+
+void SerialPage::updateTabStyles()
+{
+    const Palette &palette = Theme::instance().palette();
+    const bool dark = palette.window.lightness() < 128;
+    const QString normalBg = dark ? Theme::withAlpha(QColor(255, 255, 255), 0.06).name(QColor::HexArgb)
+                                  : QStringLiteral("#FFFFFF");
+    const QString normalBorder = dark ? Theme::withAlpha(QColor(255, 255, 255), 0.10).name(QColor::HexArgb)
+                                      : palette.border.name(QColor::HexArgb);
+    const QString activeBg = dark ? Theme::withAlpha(palette.accent, 0.18).name(QColor::HexArgb)
+                                  : QStringLiteral("#E3EFFB");
+    const QString activeBorder = Theme::withAlpha(palette.accent, dark ? 0.55 : 0.75).name(QColor::HexArgb);
+
+    const int current = m_serialStack ? m_serialStack->currentIndex() : -1;
     for (int i = 0; i < m_tabCards.size(); ++i) {
-        const bool selected = (i == index);
+        const bool selected = (i == current);
         m_tabCards.at(i)->setStyleSheet(
-            selected ? QStringLiteral("QWidget { background:#E3EFFB; border:1px solid #0B84CC;"
-                                      " border-radius:8px; }")
-                     : QStringLiteral("QWidget { background:#FFFFFF; border:1px solid #E8E8EC;"
-                                      " border-radius:8px; }"));
+            QStringLiteral("QWidget { background:%1; border:1px solid %2; border-radius:9px; }")
+                .arg(selected ? activeBg : normalBg, selected ? activeBorder : normalBorder));
     }
 }
 
@@ -551,6 +550,7 @@ void SerialPage::updateSerialTab(SerialPortPanel *panel)
     if (index < 0 || index >= m_tabMainButtons.size())
         return;
 
+    const Palette &palette = Theme::instance().palette();
     const QString port = panel->portLabel().isEmpty()
                              ? QStringLiteral("串口 %1").arg(panel->slot())
                              : panel->portLabel();
@@ -558,7 +558,116 @@ void SerialPage::updateSerialTab(SerialPortPanel *panel)
     m_tabMainButtons.at(index)->setStyleSheet(
         QStringLiteral("QPushButton { border:none; background:transparent; font-weight:600;"
                        " font-size:12px; padding:0; color:%1; }")
-            .arg(panel->isOpen() ? QStringLiteral("#0B8A5F") : QStringLiteral("#C82E39")));
+            .arg((panel->isOpen() ? palette.success : palette.danger).name(QColor::HexRgb)));
+}
+
+void SerialPage::refreshTheme()
+{
+    const Palette &palette = Theme::instance().palette();
+    const bool dark = palette.window.lightness() < 128;
+
+    const QString text = palette.text.name(QColor::HexRgb);
+    const QString muted = Theme::blend(palette.textMuted, palette.text, 0.18).name(QColor::HexRgb);
+    const QString faint = palette.textMuted.name(QColor::HexRgb);
+    const QString accent = palette.accent.name(QColor::HexRgb);
+    const QString accentSoft = palette.accentSoft.name(QColor::HexArgb);
+    const QString onAccent = palette.onAccent.name(QColor::HexRgb);
+    const QString border = palette.border.name(QColor::HexArgb);
+    const QString borderStrong = palette.borderStrong.name(QColor::HexArgb);
+    const QString sunken = palette.surfaceSunken.name(QColor::HexArgb);
+    const QString logBg = (dark ? QColor(0x07, 0x0A, 0x11) : QColor(0xFF, 0xFF, 0xFF))
+                              .name(QColor::HexRgb);
+    const QString popupBg = (dark ? QColor(0x11, 0x15, 0x1F) : QColor(0xFF, 0xFF, 0xFF))
+                                .name(QColor::HexRgb);
+    const QString disabledBg = (dark ? QColor(0x1A, 0x20, 0x2B) : QColor(0xF3, 0xF4, 0xF6))
+                                   .name(QColor::HexRgb);
+    const QString danger = palette.danger.name(QColor::HexRgb);
+    const QString success = palette.success.name(QColor::HexRgb);
+
+    QString qss = QStringLiteral(R"(
+        QComboBox { background-color: @SUNKEN@; border: 1px solid @BORDER@; border-radius: 9px;
+                    padding: 4px 8px; color: @TEXT@; }
+        QComboBox:hover { border-color: @BORDER_STRONG@; }
+        QComboBox:focus { border-color: @ACCENT@; }
+        QComboBox:disabled { color: @FAINT@; }
+        QComboBox::drop-down { border: none; width: 22px; }
+        QComboBox QAbstractItemView { background-color: @POPUP@; border: 1px solid @BORDER@;
+                    outline: none; padding: 4px; color: @TEXT@; }
+        QComboBox QAbstractItemView::item { padding: 6px 10px; border-radius: 6px; color: @TEXT@; }
+        QComboBox QAbstractItemView::item:selected { background-color: @ACCENT_SOFT@; color: @TEXT@; }
+        QLineEdit, QSpinBox { background-color: @SUNKEN@; border: 1px solid @BORDER@;
+                    border-radius: 9px; padding: 4px 8px; color: @TEXT@;
+                    selection-background-color: @ACCENT@; selection-color: @ON_ACCENT@; }
+        QLineEdit:focus, QSpinBox:focus { border-color: @ACCENT@; }
+        QLineEdit:disabled, QSpinBox:disabled { color: @FAINT@; }
+        QPlainTextEdit#serialLogView, QPlainTextEdit#serialSendView {
+                    background-color: @LOG_BG@; border: 1px solid @BORDER@; border-radius: 10px;
+                    padding: 6px; color: @TEXT@; selection-background-color: @ACCENT@;
+                    selection-color: @ON_ACCENT@; }
+        QCheckBox { color: @TEXT@; spacing: 6px; }
+        QPushButton#serialAddTab { background-color: @SUNKEN@; border: 1px solid @BORDER@;
+                    border-radius: 9px; font-size: 15px; font-weight: 600; color: @TEXT@; }
+        QPushButton#serialAddTab:hover { border-color: @BORDER_STRONG@; }
+        QPushButton#serialAddTab:disabled { color: @FAINT@; }
+        QPushButton#serialMenuButton { background: transparent; border: 1px solid transparent;
+                    border-radius: 9px; padding: 0 10px; font-size: 12px; font-weight: 600;
+                    color: @MUTED@; }
+        QPushButton#serialMenuButton:hover { background: @ACCENT_SOFT@; color: @TEXT@; }
+        QPushButton#serialMenuButton:checked { background: @ACCENT_SOFT@;
+                    border-color: @ACCENT@; color: @ACCENT@; }
+        QPushButton#serialPageTab { border: none; background: transparent; color: @FAINT@;
+                    font-size: 12px; padding: 0 10px; border-bottom: 2px solid transparent; }
+        QPushButton#serialPageTab:hover { color: @TEXT@; }
+        QPushButton#serialPageTab:checked { color: @TEXT@; font-weight: 600;
+                    border-bottom-color: @ACCENT@; }
+        QFrame#serialPageRule { background-color: @BORDER@; border: none; }
+        QPushButton#serialTabClose { border: none; background: transparent; color: @FAINT@;
+                    font-size: 12px; }
+        QPushButton#serialTabClose:hover { color: @DANGER@; }
+        QPushButton#serialSendButton { background-color: @ACCENT@; color: @ON_ACCENT@;
+                    border: none; border-radius: 10px; font-weight: 600; font-size: 13px; }
+        QPushButton#serialSendButton:hover { background-color: @ACCENT_HOVER@; }
+        QPushButton#serialSendButton:disabled { background-color: @DISABLED_BG@; color: @FAINT@; }
+        QPushButton#serialClearButton { background-color: @POPUP@; color: @MUTED@;
+                    border: 1px solid @BORDER@; border-radius: 10px; font-size: 13px; }
+        QPushButton#serialClearButton:hover { border-color: @BORDER_STRONG@; color: @TEXT@; }
+        QLabel#serialMutedLabel { color: @FAINT@; }
+        QLabel#serialErrorLabel { color: @DANGER@; }
+        QSplitter::handle { background: transparent; }
+        QSplitter::handle:horizontal { width: 8px; }
+    )");
+    qss.replace(QStringLiteral("@SUNKEN@"), sunken);
+    qss.replace(QStringLiteral("@BORDER_STRONG@"), borderStrong);
+    qss.replace(QStringLiteral("@BORDER@"), border);
+    qss.replace(QStringLiteral("@POPUP@"), popupBg);
+    qss.replace(QStringLiteral("@LOG_BG@"), logBg);
+    qss.replace(QStringLiteral("@TEXT@"), text);
+    qss.replace(QStringLiteral("@MUTED@"), muted);
+    qss.replace(QStringLiteral("@FAINT@"), faint);
+    qss.replace(QStringLiteral("@ACCENT_SOFT@"), accentSoft);
+    qss.replace(QStringLiteral("@ACCENT@"), accent);
+    qss.replace(QStringLiteral("@ON_ACCENT@"), onAccent);
+    qss.replace(QStringLiteral("@ACCENT_HOVER@"), palette.accentHover.name(QColor::HexRgb));
+    qss.replace(QStringLiteral("@DISABLED_BG@"), disabledBg);
+    qss.replace(QStringLiteral("@DANGER@"), danger);
+    qss.replace(QStringLiteral("@SUCCESS@"), success);
+    setStyleSheet(qss);
+
+    // 菜单按钮图标随主题重新着色
+    const QList<QPushButton *> menuButtons = findChildren<QPushButton *>(QStringLiteral("serialMenuButton"));
+    for (QPushButton *button : menuButtons) {
+        const QString iconName = button->property("iconName").toString();
+        if (!iconName.isEmpty())
+            button->setIcon(icons::icon(iconName, palette.text, 16));
+    }
+
+    updateTabStyles();
+    for (SerialPortPanel *panel : m_serialPanels) {
+        if (!panel)
+            continue;
+        updateSerialTab(panel);
+        panel->refreshTheme();
+    }
 }
 
 void SerialPage::removeSerialPanel(int index)

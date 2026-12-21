@@ -16,6 +16,7 @@ const QHash<QString, QString> &table()
         {QStringLiteral("home"), QStringLiteral("<path d=\"M4 10.6 12 4l8 6.6V19a1.6 1.6 0 0 1-1.6 1.6h-3.2v-5.4H8.8v5.4H5.6A1.6 1.6 0 0 1 4 19z\"/>")},
         {QStringLiteral("grid"), QStringLiteral("<rect x=\"3.6\" y=\"3.6\" width=\"7\" height=\"7\" rx=\"2.1\"/><rect x=\"13.4\" y=\"3.6\" width=\"7\" height=\"7\" rx=\"2.1\"/><rect x=\"3.6\" y=\"13.4\" width=\"7\" height=\"7\" rx=\"2.1\"/><rect x=\"13.4\" y=\"13.4\" width=\"7\" height=\"7\" rx=\"2.1\"/>")},
         {QStringLiteral("sliders"), QStringLiteral("<path d=\"M4 7.5h8.4\"/><path d=\"M17.6 7.5H20\"/><circle cx=\"15.1\" cy=\"7.5\" r=\"2.2\"/><path d=\"M4 16.5h3.4\"/><path d=\"M12.6 16.5H20\"/><circle cx=\"10\" cy=\"16.5\" r=\"2.2\"/>")},
+        {QStringLiteral("settings"), QStringLiteral("<path d=\"M4 7.5h8.4\"/><path d=\"M17.6 7.5H20\"/><circle cx=\"15.1\" cy=\"7.5\" r=\"2.2\"/><path d=\"M4 16.5h3.4\"/><path d=\"M12.6 16.5H20\"/><circle cx=\"10\" cy=\"16.5\" r=\"2.2\"/>")},
         {QStringLiteral("search"), QStringLiteral("<circle cx=\"11\" cy=\"11\" r=\"6.4\"/><path d=\"m15.8 15.8 4.2 4.2\"/>")},
         {QStringLiteral("sun"), QStringLiteral("<circle cx=\"12\" cy=\"12\" r=\"4.1\"/><path d=\"M12 2.4v2.2M12 19.4v2.2M2.4 12h2.2M19.4 12h2.2M5.2 5.2l1.6 1.6M17.2 17.2l1.6 1.6M18.8 5.2l-1.6 1.6M6.8 17.2l-1.6 1.6\"/>")},
         {QStringLiteral("moon"), QStringLiteral("<path d=\"M20.4 14.3A8.6 8.6 0 0 1 9.7 3.6a8.6 8.6 0 1 0 10.7 10.7z\"/>")},

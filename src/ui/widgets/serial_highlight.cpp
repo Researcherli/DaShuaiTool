@@ -40,33 +40,34 @@ QColor colorFromName(const QJsonValue &value, const QColor &fallback)
 
 QVector<HighlightRule> defaultHighlightRules()
 {
+    const bool dark = Theme::instance().isDark();
     QVector<HighlightRule> rules;
 
     // 数字
     HighlightRule number;
     number.pattern = QStringLiteral("\\b\\d+(?:\\.\\d+)?\\b");
     number.regex = true;
-    number.foreground = QColor(0x0B, 0x84, 0xCC);
+    number.foreground = dark ? QColor(0x7D, 0xD3, 0xFC) : QColor(0x0B, 0x84, 0xCC);
     rules.append(number);
 
-    // 时间戳：浅灰底
+    // 时间戳：浅色底 / 深色底
     HighlightRule stamp;
     stamp.pattern = QStringLiteral("^\\[\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\]|^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\]");
     stamp.regex = true;
-    stamp.foreground = QColor(0x5E, 0x61, 0x66);
-    stamp.background = QColor(0xEE, 0xF0, 0xF3);
+    stamp.foreground = dark ? QColor(0xCB, 0xD5, 0xE1) : QColor(0x5E, 0x61, 0x66);
+    stamp.background = dark ? QColor(0x1E, 0x29, 0x3B) : QColor(0xEE, 0xF0, 0xF3);
     rules.append(stamp);
 
     // 接收 / 发送方向：只改文字颜色，不铺底色
     HighlightRule rx;
     rx.pattern = QStringLiteral("RX:");
-    rx.foreground = QColor(0x0B, 0x8A, 0x5F);
+    rx.foreground = dark ? QColor(0x4A, 0xDE, 0x80) : QColor(0x0B, 0x8A, 0x5F);
     rx.bold = true;
     rules.append(rx);
 
     HighlightRule tx;
     tx.pattern = QStringLiteral("TX:");
-    tx.foreground = QColor(0x0B, 0x84, 0xCC);
+    tx.foreground = dark ? QColor(0x7D, 0xD3, 0xFC) : QColor(0x0B, 0x84, 0xCC);
     tx.bold = true;
     rules.append(tx);
 
@@ -74,25 +75,25 @@ QVector<HighlightRule> defaultHighlightRules()
     HighlightRule error;
     error.pattern = QStringLiteral("ERROR");
     error.foreground = QColor(0xFF, 0xFF, 0xFF);
-    error.background = QColor(0xC8, 0x2E, 0x39);
+    error.background = dark ? QColor(0xDC, 0x26, 0x26) : QColor(0xC8, 0x2E, 0x39);
     error.bold = true;
     rules.append(error);
 
     HighlightRule fail;
     fail.pattern = QStringLiteral("FAIL");
-    fail.foreground = QColor(0xC8, 0x2E, 0x39);
+    fail.foreground = dark ? QColor(0xF8, 0x71, 0x71) : QColor(0xC8, 0x2E, 0x39);
     fail.bold = true;
     rules.append(fail);
 
     HighlightRule warn;
     warn.pattern = QStringLiteral("WARN");
-    warn.foreground = QColor(0xB9, 0x66, 0x00);
+    warn.foreground = dark ? QColor(0xFB, 0xBF, 0x24) : QColor(0xB9, 0x66, 0x00);
     warn.bold = true;
     rules.append(warn);
 
     HighlightRule ok;
     ok.pattern = QStringLiteral("OK");
-    ok.foreground = QColor(0x0B, 0x8A, 0x5F);
+    ok.foreground = dark ? QColor(0x4A, 0xDE, 0x80) : QColor(0x0B, 0x8A, 0x5F);
     ok.bold = true;
     rules.append(ok);
 

@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QList>
+#include <QSize>
 #include <QString>
 
 class QWidget;
@@ -44,7 +45,14 @@ public:
     /// 是否出现在主页功能磁贴
     virtual bool onHome() const { return true; }
 
-    /// 懒创建页面，所有权交给调用方（通常是路由）
+    /// 侧栏 / 主页卡片上的分类标题
+    virtual QString category() const { return QStringLiteral("工具"); }
+
+    /// 功能页建议尺寸与最小尺寸
+    virtual QSize preferredWindowSize() const { return QSize(1180, 780); }
+    virtual QSize minimumWindowSize() const { return QSize(960, 620); }
+
+    /// 懒创建页面，所有权交给调用方（主窗口路由页面容器）
     virtual QWidget *createPage(QWidget *parent) = 0;
 };
 
