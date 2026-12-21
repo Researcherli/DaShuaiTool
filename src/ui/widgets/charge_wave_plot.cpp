@@ -13,22 +13,64 @@
 namespace dsto {
 namespace {
 
-const double kXZoomLevels[] = {0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0};
-constexpr int kXZoomLevelCount = int(sizeof(kXZoomLevels) / sizeof(kXZoomLevels[0]));
+constexpr int kBlockSize = 128;
+constexpr int kMinViewPoints = 4;
+constexpr int kInitialReservePoints = 65536;
+constexpr double kZoomStep = 1.25;
+constexpr double kMinZoomY = 0.00005;
+constexpr double kMaxZoomY = 10000.0;
 
-// Y 轴独立档位：相邻档位不超过 2.1 倍，配合 1/2/5/10 刻度步进，
-// 任意量程都能通过 Ctrl+滚轮缩小到 5V/格。
-const double kYZoomLevels[] = {0.00005, 0.0001, 0.0002, 0.0004, 0.0008, 0.0015,
-                               0.003,   0.006,  0.0125, 0.025,  0.05,   0.1,
-                               0.2,     0.4,    0.75,   1.0,    1.5,    2.0,
-                               3.0,     4.0,    6.0,    8.0};
-constexpr int kYZoomLevelCount = int(sizeof(kYZoomLevels) / sizeof(kYZoomLevels[0]));
-
-QString formatAxisValue(double value)
+QRectF plotAreaFor(const QRect &rect)
 {
-    if (std::fabs(value - std::round(value)) < 0.05)
-        return QString::number(qint64(std::llround(value)));
-    return QString::number(value, 'f', 1);
+    return QRectF(rect).adjusted(64.0, 42.0, -18.0, -30.0);
+}
+
+int decimalsForStep(double step)
+{
+    if (step <= 0.0)
+        return 0;
+    const double raw = -std::log10(step);
+    if (raw <= 0.0)
+        return 0;
+    return qBound(0, int(std::ceil(raw - 1e-9)), 6);
+}
+
+QString formatAxisValue(double value, int decimals)
+{
+    if (std::fabs(value) < 1e-9)
+        value = 0.0;
+    return QString::number(value, 'f', decimals);
+}
+
+QString formatTimeSpan(double seconds)
+{
+    seconds = qMax(0.0, seconds);
+    if (seconds < 0.0005)
+        return QStringLiteral("0ms");
+    if (seconds < 1.0)
+        return QStringLiteral("%1ms").arg(qRound(seconds * 1000.0));
+    if (seconds < 60.0) {
+        QString text = QString::number(seconds, 'f', seconds < 10.0 ? 2 : 1);
+        while (text.endsWith(QLatin1Char('0')))
+            text.chop(1);
+        if (text.endsWith(QLatin1Char('.')))
+            text.chop(1);
+        return text + QLatin1Char('s');
+    }
+    if (seconds < 3600.0) {
+        const int totalSeconds = int(std::llround(seconds));
+        const int minutes = totalSeconds / 60;
+        const int secs = totalSeconds % 60;
+        if (secs == 0)
+            return QStringLiteral("%1m").arg(minutes);
+        return QStringLiteral("%1m%2s").arg(minutes).arg(secs, 2, 10, QLatin1Char('0'));
+    }
+    const int totalMinutes = int(std::llround(seconds / 60.0));
+    const int hours = totalMinutes / 60;
+    const int minutes = totalMinutes % 60;
+    if (minutes == 0)
+        return QStringLiteral("%1h").arg(hours);
+    return QStringLiteral("%1h%2m").arg(hours).arg(minutes, 2, 10, QLatin1Char('0'));
 }
 
 double niceStep(double raw)
@@ -56,43 +98,31 @@ ChargeWavePlot::ChargeWavePlot(QWidget *parent)
     setMinimumHeight(220);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setAttribute(Qt::WA_OpaquePaintEvent, true);
+    setCursor(Qt::OpenHandCursor);
     connect(&Theme::instance(), &Theme::changed, this, qOverload<>(&QWidget::update));
 }
 
 void ChargeWavePlot::setChannels(const QStringList &names)
 {
+    const bool wasChanged = isZoomed() || m_viewEndOffset > 0;
     m_names = names;
-    m_series.clear();
-    m_series.resize(qBound(0, names.size(), 8));
-    for (QVector<double> &series : m_series)
-        series.reserve(m_maxPoints + 32);
+    m_channels.clear();
+    m_channels.resize(qBound(0, names.size(), 8));
+    for (ChannelData &channel : m_channels)
+        channel.values.reserve(kInitialReservePoints);
     m_samples = 0;
-
-    const bool zoomWasChanged = isZoomed();
+    m_viewEndOffset = 0;
     m_zoomX = 1.0;
     m_zoomY = 1.0;
     syncViewPoints();
     update();
-    if (zoomWasChanged)
+    if (wasChanged)
         emit zoomChanged();
 }
 
 void ChargeWavePlot::setPlaceholder(const QString &text)
 {
     m_placeholder = text;
-    update();
-}
-
-void ChargeWavePlot::setMaxPoints(int points)
-{
-    m_maxPoints = qMax(20, points);
-    if (m_baseViewPoints > m_maxPoints)
-        m_baseViewPoints = m_maxPoints;
-    syncViewPoints();
-    for (QVector<double> &series : m_series) {
-        if (series.size() > m_maxPoints)
-            series.remove(0, series.size() - m_maxPoints);
-    }
     update();
 }
 
@@ -106,16 +136,103 @@ void ChargeWavePlot::setPeriodMs(quint16 periodMs)
 
 void ChargeWavePlot::syncViewPoints()
 {
-    const int points = int(std::lround(double(m_baseViewPoints) / m_zoomX));
-    m_viewPoints = qBound(20, points, m_maxPoints);
+    const int maxView = qMax(m_baseViewPoints, m_samples);
+    const double minZoom = double(m_baseViewPoints) / double(qMax(1, maxView));
+    const double maxZoom = double(m_baseViewPoints) / double(kMinViewPoints);
+    m_zoomX = qBound(minZoom, m_zoomX, maxZoom);
+    const int desired = int(std::lround(double(m_baseViewPoints) / m_zoomX));
+    m_viewPoints = qBound(kMinViewPoints, desired, maxView);
+    const int maxOffset = qMax(0, m_samples - m_viewPoints);
+    m_viewEndOffset = qBound(0, m_viewEndOffset, maxOffset);
 }
 
 void ChargeWavePlot::clearData()
 {
-    for (QVector<double> &series : m_series)
-        series.clear();
+    const double oldZoomX = m_zoomX;
+    for (ChannelData &channel : m_channels) {
+        channel.values.clear();
+        channel.blockMin.clear();
+        channel.blockMax.clear();
+    }
     m_samples = 0;
+    m_viewEndOffset = 0;
+    syncViewPoints();
     update();
+    if (std::fabs(oldZoomX - m_zoomX) > 1e-9)
+        emit zoomChanged();
+}
+
+void ChargeWavePlot::rebuildChannelBlocks(ChannelData &channel, int firstSample)
+{
+    const int total = channel.values.size();
+    if (total <= 0) {
+        channel.blockMin.clear();
+        channel.blockMax.clear();
+        return;
+    }
+    const int blockCount = (total + kBlockSize - 1) / kBlockSize;
+    if (channel.blockMin.size() != blockCount) {
+        channel.blockMin.resize(blockCount);
+        channel.blockMax.resize(blockCount);
+    }
+    const int firstBlock = qMax(0, firstSample / kBlockSize);
+    for (int block = firstBlock; block < blockCount; ++block) {
+        const int start = block * kBlockSize;
+        const int end = qMin(start + kBlockSize, total);
+        quint16 mn = channel.values.at(start);
+        quint16 mx = mn;
+        for (int i = start + 1; i < end; ++i) {
+            const quint16 value = channel.values.at(i);
+            if (value < mn)
+                mn = value;
+            else if (value > mx)
+                mx = value;
+        }
+        channel.blockMin[block] = mn;
+        channel.blockMax[block] = mx;
+    }
+}
+
+void ChargeWavePlot::rangeMinMax(const ChannelData &channel, int start, int end, quint16 &minOut,
+                                 quint16 &maxOut) const
+{
+    const int count = channel.values.size();
+    start = qBound(0, start, count);
+    end = qBound(start, end, count);
+    if (start >= end) {
+        minOut = 0;
+        maxOut = 0;
+        return;
+    }
+    quint16 mn = 65535;
+    quint16 mx = 0;
+    int i = start;
+    while (i < end && (i % kBlockSize) != 0) {
+        const quint16 value = channel.values.at(i++);
+        if (value < mn)
+            mn = value;
+        if (value > mx)
+            mx = value;
+    }
+    while (i + kBlockSize <= end) {
+        const int block = i / kBlockSize;
+        const quint16 blockMin = channel.blockMin.at(block);
+        const quint16 blockMax = channel.blockMax.at(block);
+        if (blockMin < mn)
+            mn = blockMin;
+        if (blockMax > mx)
+            mx = blockMax;
+        i += kBlockSize;
+    }
+    while (i < end) {
+        const quint16 value = channel.values.at(i++);
+        if (value < mn)
+            mn = value;
+        if (value > mx)
+            mx = value;
+    }
+    minOut = mn;
+    maxOut = mx;
 }
 
 void ChargeWavePlot::appendBatch(int channels, const QVector<quint16> &interleavedValues)
@@ -123,39 +240,40 @@ void ChargeWavePlot::appendBatch(int channels, const QVector<quint16> &interleav
     const int channelCount = qBound(1, channels, 8);
     if (interleavedValues.isEmpty())
         return;
-
     const int frames = interleavedValues.size() / channelCount;
     if (frames <= 0)
         return;
 
-    if (m_series.size() != channelCount)
-        m_series.resize(channelCount);
-
-    const int capacity = m_maxPoints + 32;
-    for (QVector<double> &series : m_series) {
-        if (series.capacity() < capacity)
-            series.reserve(capacity);
+    if (m_channels.size() != channelCount) {
+        m_channels.clear();
+        m_channels.resize(channelCount);
+        for (ChannelData &channel : m_channels)
+            channel.values.reserve(kInitialReservePoints);
+        m_samples = 0;
+        m_viewEndOffset = 0;
     }
 
-    for (int frame = 0; frame < frames; ++frame) {
-        const int base = frame * channelCount;
-        for (int channel = 0; channel < channelCount; ++channel)
-            m_series[channel].append(double(interleavedValues.at(base + channel)));
+    const int oldSampleCount = m_samples;
+    for (int channel = 0; channel < channelCount; ++channel) {
+        ChannelData &data = m_channels[channel];
+        const int oldSize = data.values.size();
+        data.values.resize(oldSize + frames);
+        for (int frame = 0; frame < frames; ++frame)
+            data.values[oldSize + frame] = interleavedValues.at(frame * channelCount + channel);
+        rebuildChannelBlocks(data, oldSampleCount);
     }
-
-    for (QVector<double> &series : m_series) {
-        if (series.size() > m_maxPoints)
-            series.remove(0, series.size() - m_maxPoints);
-    }
-    m_samples += frames;
+    if (m_viewEndOffset > 0)
+        m_viewEndOffset += frames;
+    m_samples = oldSampleCount + frames;
+    syncViewPoints();
     update();
 }
 
 double ChargeWavePlot::latestValue(int channel) const
 {
-    if (channel < 0 || channel >= m_series.size() || m_series.at(channel).isEmpty())
+    if (channel < 0 || channel >= m_channels.size() || m_channels.at(channel).values.isEmpty())
         return 0.0;
-    return m_series.at(channel).last();
+    return double(m_channels.at(channel).values.last());
 }
 
 QColor ChargeWavePlot::seriesColor(int channel) const
@@ -175,67 +293,117 @@ QColor ChargeWavePlot::seriesColor(int channel) const
     return dark ? QColor(0x38, 0xBD, 0xF8) : QColor(0x0B, 0x84, 0xCC);
 }
 
+bool ChargeWavePlot::isZoomed() const
+{
+    return std::fabs(m_zoomX - 1.0) > 1e-6 || std::fabs(m_zoomY - 1.0) > 1e-6;
+}
+
+bool ChargeWavePlot::zoomXBy(double factor, double anchorRatio)
+{
+    if (!(factor > 0.0) || !std::isfinite(factor))
+        return false;
+    const int maxView = qMax(m_baseViewPoints, m_samples);
+    const double minZoom = double(m_baseViewPoints) / double(qMax(1, maxView));
+    const double maxZoom = double(m_baseViewPoints) / double(kMinViewPoints);
+    const double oldZoom = m_zoomX;
+    const int oldView = m_viewPoints;
+    const int oldOffset = m_viewEndOffset;
+    const double newZoom = qBound(minZoom, oldZoom * factor, maxZoom);
+
+    const double ratio = qBound(0.0, anchorRatio, 1.0);
+    const double anchorTimeOffset = double(oldOffset)
+                                    + (1.0 - ratio) * double(qMax(0, oldView - 1));
+    const int newView = qBound(
+        kMinViewPoints,
+        int(std::lround(double(m_baseViewPoints) / newZoom)),
+        maxView);
+    const int newMaxOffset = qMax(0, m_samples - newView);
+    const int newOffset = qBound(
+        0,
+        int(std::lround(anchorTimeOffset - (1.0 - ratio) * double(qMax(0, newView - 1)))),
+        newMaxOffset);
+    if (std::fabs(newZoom - oldZoom) < 1e-9 && newView == oldView && newOffset == oldOffset)
+        return false;
+
+    m_zoomX = newZoom;
+    m_viewPoints = newView;
+    m_viewEndOffset = newOffset;
+    update();
+    emit zoomChanged();
+    return true;
+}
+
+bool ChargeWavePlot::zoomYBy(double factor)
+{
+    if (!(factor > 0.0) || !std::isfinite(factor))
+        return false;
+    const double oldZoom = m_zoomY;
+    const double newZoom = qBound(kMinZoomY, oldZoom * factor, kMaxZoomY);
+    if (std::fabs(newZoom - oldZoom) <= 1e-9 * qMax(1.0, oldZoom))
+        return false;
+    m_zoomY = newZoom;
+    update();
+    emit zoomChanged();
+    return true;
+}
+
 bool ChargeWavePlot::zoomXIn()
 {
-    for (double level : kXZoomLevels) {
-        if (level > m_zoomX + 1e-6) {
-            m_zoomX = level;
-            syncViewPoints();
-            update();
-            emit zoomChanged();
-            return true;
-        }
-    }
-    return false;
+    return zoomXBy(kZoomStep, 1.0);
 }
 
 bool ChargeWavePlot::zoomXOut()
 {
-    for (int i = kXZoomLevelCount - 1; i >= 0; --i) {
-        if (kXZoomLevels[i] < m_zoomX - 1e-6) {
-            m_zoomX = kXZoomLevels[i];
-            syncViewPoints();
-            update();
-            emit zoomChanged();
-            return true;
-        }
-    }
-    return false;
+    return zoomXBy(1.0 / kZoomStep, 1.0);
 }
 
 bool ChargeWavePlot::zoomYIn()
 {
-    for (double level : kYZoomLevels) {
-        if (level > m_zoomY + 1e-6) {
-            m_zoomY = level;
-            update();
-            emit zoomChanged();
-            return true;
-        }
-    }
-    return false;
+    return zoomYBy(kZoomStep);
 }
 
 bool ChargeWavePlot::zoomYOut()
 {
-    for (int i = kYZoomLevelCount - 1; i >= 0; --i) {
-        if (kYZoomLevels[i] < m_zoomY - 1e-6) {
-            m_zoomY = kYZoomLevels[i];
-            update();
-            emit zoomChanged();
-            return true;
-        }
-    }
-    return false;
+    return zoomYBy(1.0 / kZoomStep);
+}
+
+bool ChargeWavePlot::fitAll()
+{
+    const int maxView = qMax(m_baseViewPoints, m_samples);
+    const double targetZoomX = double(m_baseViewPoints) / double(maxView);
+    const bool changed = std::fabs(m_zoomX - targetZoomX) > 1e-9
+                         || std::fabs(m_zoomY - 1.0) > 1e-6 || m_viewEndOffset != 0;
+    if (!changed)
+        return false;
+    m_zoomX = targetZoomX;
+    m_zoomY = 1.0;
+    m_viewEndOffset = 0;
+    syncViewPoints();
+    update();
+    emit zoomChanged();
+    return true;
 }
 
 bool ChargeWavePlot::resetZoom()
 {
-    if (!isZoomed())
+    if (!isZoomed() && m_viewEndOffset == 0)
         return false;
     m_zoomX = 1.0;
     m_zoomY = 1.0;
+    m_viewEndOffset = 0;
     syncViewPoints();
+    update();
+    emit zoomChanged();
+    return true;
+}
+
+bool ChargeWavePlot::setViewEndOffset(int offset)
+{
+    const int maxOffset = qMax(0, m_samples - m_viewPoints);
+    const int clamped = qBound(0, offset, maxOffset);
+    if (clamped == m_viewEndOffset)
+        return false;
+    m_viewEndOffset = clamped;
     update();
     emit zoomChanged();
     return true;
@@ -243,23 +411,86 @@ bool ChargeWavePlot::resetZoom()
 
 void ChargeWavePlot::wheelEvent(QWheelEvent *event)
 {
-    const int delta = event->angleDelta().y();
-    if (delta == 0 || !event->modifiers().testFlag(Qt::ControlModifier)) {
+    const QPoint angle = event->angleDelta();
+    if (angle.y() == 0) {
+        if (angle.x() != 0 && m_samples > m_viewPoints) {
+            const double steps = double(angle.x()) / 120.0;
+            const int panPoints = int(std::lround(double(m_viewPoints) * 0.12 * steps));
+            if (panPoints != 0 && setViewEndOffset(m_viewEndOffset + panPoints)) {
+                event->accept();
+                return;
+            }
+        }
         event->ignore();
         return;
     }
-    if (m_zoomAxis == ZoomAxis::Y) {
-        if (delta > 0)
-            zoomYIn();
-        else
-            zoomYOut();
-    } else {
-        if (delta > 0)
-            zoomXIn();
-        else
-            zoomXOut();
+
+    if (event->modifiers().testFlag(Qt::ControlModifier)) {
+        const double steps = double(angle.y()) / 120.0;
+        const double factor = std::pow(kZoomStep, steps);
+        if (m_zoomAxis == ZoomAxis::Y) {
+            zoomYBy(factor);
+        } else {
+            const QRectF area = plotAreaFor(rect());
+            const double ratio = qBound(
+                0.0,
+                (event->position().x() - area.left()) / qMax(1.0, area.width()),
+                1.0);
+            zoomXBy(factor, ratio);
+        }
+        event->accept();
+        return;
+    }
+
+    if (m_samples > m_viewPoints) {
+        const double steps = double(angle.y()) / 120.0;
+        const int panPoints = int(std::lround(double(m_viewPoints) * 0.12 * steps));
+        if (panPoints != 0 && setViewEndOffset(m_viewEndOffset + panPoints)) {
+            event->accept();
+            return;
+        }
+    }
+    event->ignore();
+}
+
+void ChargeWavePlot::mousePressEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton && m_samples > m_viewPoints) {
+        m_dragging = true;
+        m_dragStartX = event->position().x();
+        m_dragStartOffset = m_viewEndOffset;
+        setCursor(Qt::ClosedHandCursor);
+        event->accept();
+        return;
+    }
+    QWidget::mousePressEvent(event);
+}
+
+void ChargeWavePlot::mouseMoveEvent(QMouseEvent *event)
+{
+    if (!m_dragging) {
+        QWidget::mouseMoveEvent(event);
+        return;
+    }
+    const QRectF area = plotAreaFor(rect());
+    const double xStep = area.width() / double(qMax(1, m_viewPoints - 1));
+    if (xStep > 0.0) {
+        const double dx = event->position().x() - m_dragStartX;
+        const int delta = int(std::llround(dx / xStep));
+        setViewEndOffset(m_dragStartOffset + delta);
     }
     event->accept();
+}
+
+void ChargeWavePlot::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (m_dragging && event->button() == Qt::LeftButton) {
+        m_dragging = false;
+        setCursor(Qt::OpenHandCursor);
+        event->accept();
+        return;
+    }
+    QWidget::mouseReleaseEvent(event);
 }
 
 void ChargeWavePlot::mouseDoubleClickEvent(QMouseEvent *event)
@@ -299,10 +530,9 @@ void ChargeWavePlot::paintEvent(QPaintEvent *)
     const QFontMetrics legendMetrics(legendFont);
     painter.setRenderHint(QPainter::Antialiasing, false);
 
-    // ------------------------------------------------------------ 顶部图例与单位
     int legendX = 16;
     const int legendY = 14;
-    for (int s = 0; s < m_series.size(); ++s) {
+    for (int s = 0; s < m_channels.size(); ++s) {
         const QColor color = seriesColor(s);
         painter.setPen(Qt::NoPen);
         painter.setBrush(color);
@@ -322,33 +552,38 @@ void ChargeWavePlot::paintEvent(QPaintEvent *)
     painter.drawText(QRectF(outer.left(), 9, outer.width() - 16, 16),
                      Qt::AlignRight | Qt::AlignVCenter, QStringLiteral("mV"));
 
-    const QRectF area = QRectF(rect()).adjusted(64.0, 42.0, -18.0, -30.0);
-    if (area.width() < 40.0 || area.height() < 40.0)
-        return;
+    const int endIndex = qBound(0, m_samples - m_viewEndOffset, m_samples);
+    const int visible = qMin(endIndex, m_viewPoints);
+    const int startIndex = qMax(0, endIndex - visible);
+    const int startSlot = m_viewPoints - visible;
 
     bool hasData = false;
     double minValue = 0.0;
     double maxValue = 1.0;
     bool first = true;
-    for (const QVector<double> &series : m_series) {
-        const int count = series.size();
-        const int visible = qMin(count, m_viewPoints);
-        for (int i = count - visible; i < count; ++i) {
-            const double value = series.at(i);
-            if (!std::isfinite(value))
+    if (visible > 0) {
+        for (const ChannelData &channel : m_channels) {
+            if (channel.values.size() < endIndex)
                 continue;
+            quint16 mn = 0;
+            quint16 mx = 0;
+            rangeMinMax(channel, startIndex, endIndex, mn, mx);
             if (first) {
-                minValue = maxValue = value;
+                minValue = double(mn);
+                maxValue = double(mx);
                 first = false;
             } else {
-                minValue = qMin(minValue, value);
-                maxValue = qMax(maxValue, value);
+                minValue = qMin(minValue, double(mn));
+                maxValue = qMax(maxValue, double(mx));
             }
             hasData = true;
         }
     }
 
     if (!hasData) {
+        const QRectF area = plotAreaFor(rect());
+        if (area.width() < 40.0 || area.height() < 40.0)
+            return;
         painter.setFont(uiFont(12));
         painter.setPen(dark ? QColor(0xBE, 0xCA, 0xDB) : palette.textMuted);
         const QString text = m_placeholder.isEmpty() ? QStringLiteral("等待数据") : m_placeholder;
@@ -356,28 +591,39 @@ void ChargeWavePlot::paintEvent(QPaintEvent *)
         return;
     }
 
-    // ------------------------------------------------------------ Y 轴范围
-    double low = minValue;
-    double high = maxValue;
-    const double span = high - low;
-    if (span < 1.0) {
-        const double center = (low + high) * 0.5;
-        const double minSpan = qMax(100.0, std::fabs(center) * 0.02);
-        low = center - minSpan * 0.5;
-        high = center + minSpan * 0.5;
+    double baseLow = minValue;
+    double baseHigh = maxValue;
+    const double dataSpan = baseHigh - baseLow;
+    if (dataSpan < 1.0) {
+        const double center = (baseLow + baseHigh) * 0.5;
+        const double minSpan = qMax(1.0, std::fabs(center) * 0.02);
+        baseLow = center - minSpan * 0.5;
+        baseHigh = center + minSpan * 0.5;
     } else {
-        const double padding = span * 0.12;
-        low -= padding;
-        high += padding;
+        const double padding = dataSpan * 0.12;
+        baseLow -= padding;
+        baseHigh += padding;
     }
+    if (minValue >= 0.0 && baseLow < 0.0)
+        baseLow = 0.0;
+    if (baseHigh <= baseLow)
+        baseHigh = baseLow + 1.0;
+
+    double low = baseLow;
+    double high = baseHigh;
     if (!qFuzzyCompare(m_zoomY, 1.0)) {
-        const double center = (low + high) * 0.5;
-        const double range = (high - low) / m_zoomY;
-        low = center - range * 0.5;
-        high = center + range * 0.5;
+        const double baseRange = baseHigh - baseLow;
+        const double pivot = (minValue + maxValue) * 0.5;
+        const double half = baseRange / (2.0 * m_zoomY);
+        low = pivot - half;
+        high = pivot + half;
+        if (minValue >= 0.0 && low < 0.0) {
+            low = 0.0;
+            high = baseRange / m_zoomY;
+        }
+        if (high <= low)
+            high = low + 1e-6;
     }
-    if (minValue >= 0.0 && low < 0.0)
-        low = 0.0;
 
     const double step = niceStep((high - low) / 4.0);
     low = std::floor(low / step) * step;
@@ -386,24 +632,36 @@ void ChargeWavePlot::paintEvent(QPaintEvent *)
         high = low + step;
     const int tickCount = qBound(2, int(std::round((high - low) / step)), 8);
 
-    // ------------------------------------------------------------ 网格与 Y 轴刻度
+    const int decimals = decimalsForStep(step);
+    QVector<QString> yTickLabels(tickCount + 1);
+    int maxYLabelWidth = 0;
+    for (int i = 0; i <= tickCount; ++i) {
+        const double ratio = double(i) / double(tickCount);
+        const double value = high - (high - low) * ratio;
+        yTickLabels[i] = formatAxisValue(value, decimals);
+        maxYLabelWidth = qMax(maxYLabelWidth, labelMetrics.horizontalAdvance(yTickLabels.at(i)));
+    }
+
+    const double leftMargin = qMax(64.0, double(maxYLabelWidth) + 20.0);
+    const QRectF area = QRectF(rect()).adjusted(leftMargin, 42.0, -18.0, -30.0);
+    if (area.width() < 40.0 || area.height() < 40.0)
+        return;
+
     painter.setFont(labelFont);
     for (int i = 0; i <= tickCount; ++i) {
         const double ratio = double(i) / double(tickCount);
         const double y = area.top() + area.height() * ratio;
         painter.setPen(QPen(i == 0 || i == tickCount ? gridMajor : gridMinor, 1.0));
         painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
-
-        const double value = high - (high - low) * ratio;
         painter.setPen(axisText);
         painter.drawText(QRectF(6.0, y - labelMetrics.height() * 0.5, area.left() - 14.0,
                                 labelMetrics.height()),
-                         Qt::AlignRight | Qt::AlignVCenter, formatAxisValue(value));
+                         Qt::AlignRight | Qt::AlignVCenter, yTickLabels.at(i));
     }
 
-    // 垂直网格与时间刻度（随 X 轴缩放显示当前窗口时长）
     const int xDivisions = 6;
-    const double windowSeconds = m_viewPoints * double(m_periodMs) / 1000.0;
+    const double windowSeconds = double(m_viewPoints) * double(m_periodMs) / 1000.0;
+    const double offsetSeconds = double(m_viewEndOffset) * double(m_periodMs) / 1000.0;
     for (int i = 0; i <= xDivisions; ++i) {
         const double ratio = double(i) / double(xDivisions);
         const double x = area.left() + area.width() * ratio;
@@ -413,44 +671,39 @@ void ChargeWavePlot::paintEvent(QPaintEvent *)
         }
         if (i == 0 || i == xDivisions / 2 || i == xDivisions) {
             QString label;
-            if (i == xDivisions)
+            if (i == xDivisions && m_viewEndOffset == 0) {
                 label = QStringLiteral("现在");
-            else
-                label = QStringLiteral("-%1s").arg(
-                    QString::number(windowSeconds * (1.0 - ratio), 'g', 3));
+            } else {
+                const double beforeSeconds =
+                    offsetSeconds + windowSeconds * (1.0 - ratio);
+                label = QStringLiteral("-%1").arg(formatTimeSpan(beforeSeconds));
+            }
             painter.setPen(axisText);
             if (i == 0) {
-                painter.drawText(QRectF(area.left(), area.bottom() + 7.0, 88.0, 16.0),
+                painter.drawText(QRectF(area.left(), area.bottom() + 7.0, 96.0, 16.0),
                                  Qt::AlignLeft | Qt::AlignVCenter, label);
             } else if (i == xDivisions) {
-                painter.drawText(QRectF(area.right() - 88.0, area.bottom() + 7.0, 88.0, 16.0),
+                painter.drawText(QRectF(area.right() - 96.0, area.bottom() + 7.0, 96.0, 16.0),
                                  Qt::AlignRight | Qt::AlignVCenter, label);
             } else {
-                painter.drawText(QRectF(x - 44.0, area.bottom() + 7.0, 88.0, 16.0),
+                painter.drawText(QRectF(x - 48.0, area.bottom() + 7.0, 96.0, 16.0),
                                  Qt::AlignHCenter | Qt::AlignVCenter, label);
             }
         }
     }
 
-    // ------------------------------------------------------------ 曲线
-    // 按像素列聚合折线（min/max 包络 + 线性插值），直接填列绘制，
-    // 避免每帧对上千段做粗线描边/抗锯齿，Debug 构建下也能保持很低开销。
     const int pixelWidth = qMax(1, int(std::floor(area.width())));
     const int baseX = int(std::lround(area.left()));
     const double yScale = area.height() / (high - low);
     const double xStep = area.width() / double(qMax(m_viewPoints - 1, 1));
-    const double topLimit = area.top();
     const double bottomLimit = area.bottom();
+    const int minTop = qMax(int(area.top()), 0);
+    const int maxBottom = qMin(int(area.bottom()), height() - 1);
 
-    for (int s = 0; s < m_series.size(); ++s) {
-        const QVector<double> &series = m_series.at(s);
-        const int count = series.size();
-        const int visible = qMin(count, m_viewPoints);
-        if (visible <= 0)
+    for (int s = 0; s < m_channels.size(); ++s) {
+        const ChannelData &channel = m_channels.at(s);
+        if (channel.values.size() < endIndex || visible <= 0)
             continue;
-
-        const int firstIndex = count - visible;
-        const int startSlot = m_viewPoints - visible;
         const QColor color = seriesColor(s);
 
         QVector<float> colTop(pixelWidth, 1e30f);
@@ -465,48 +718,71 @@ void ChargeWavePlot::paintEvent(QPaintEvent *)
                 colBottom[col] = value;
         };
 
-        auto xAt = [&](int i) {
-            return area.left() + double(startSlot + i) * xStep;
-        };
+        if (xStep >= 1.0) {
+            auto xAt = [&](int i) {
+                return area.left() + double(startSlot + i) * xStep;
+            };
+            double xPrev = xAt(0);
+            double yPrev =
+                bottomLimit - (double(channel.values.at(startIndex)) - low) * yScale;
+            addY(qBound(0, int(std::floor(xPrev - area.left())), pixelWidth - 1), yPrev);
 
-        double xPrev = xAt(0);
-        double yPrev = bottomLimit - (series.at(firstIndex) - low) * yScale;
-        addY(qBound(0, int(std::floor(xPrev - area.left())), pixelWidth - 1), yPrev);
-
-        for (int i = 1; i < visible; ++i) {
-            const double xCur = xAt(i);
-            const double yCur = bottomLimit - (series.at(firstIndex + i) - low) * yScale;
-            const double dx = xCur - xPrev;
-            if (dx > 1e-9) {
-                const int c0 = qBound(0, int(std::floor(xPrev - area.left())), pixelWidth - 1);
-                const int c1 = qBound(0, int(std::floor(xCur - area.left())), pixelWidth - 1);
-                if (c0 == c1) {
-                    addY(c0, yPrev);
-                    addY(c0, yCur);
-                } else {
-                    for (int c = c0; c <= c1; ++c) {
-                        const double colLeft = area.left() + c;
-                        const double segX0 = qMax(xPrev, colLeft);
-                        const double segX1 = qMin(xCur, colLeft + 1.0);
-                        if (segX1 < segX0)
-                            continue;
-                        const double t0 = (segX0 - xPrev) / dx;
-                        const double t1 = (segX1 - xPrev) / dx;
-                        const double ya = yPrev + (yCur - yPrev) * t0;
-                        const double yb = yPrev + (yCur - yPrev) * t1;
-                        addY(c, qMin(ya, yb));
-                        addY(c, qMax(ya, yb));
+            for (int i = 1; i < visible; ++i) {
+                const double xCur = xAt(i);
+                const double yCur =
+                    bottomLimit - (double(channel.values.at(startIndex + i)) - low) * yScale;
+                const double dx = xCur - xPrev;
+                if (dx > 1e-9) {
+                    const int c0 =
+                        qBound(0, int(std::floor(xPrev - area.left())), pixelWidth - 1);
+                    const int c1 =
+                        qBound(0, int(std::floor(xCur - area.left())), pixelWidth - 1);
+                    if (c0 == c1) {
+                        addY(c0, yPrev);
+                        addY(c0, yCur);
+                    } else {
+                        for (int c = c0; c <= c1; ++c) {
+                            const double colLeft = area.left() + c;
+                            const double segX0 = qMax(xPrev, colLeft);
+                            const double segX1 = qMin(xCur, colLeft + 1.0);
+                            if (segX1 < segX0)
+                                continue;
+                            const double t0 = (segX0 - xPrev) / dx;
+                            const double t1 = (segX1 - xPrev) / dx;
+                            const double ya = yPrev + (yCur - yPrev) * t0;
+                            const double yb = yPrev + (yCur - yPrev) * t1;
+                            addY(c, qMin(ya, yb));
+                            addY(c, qMax(ya, yb));
+                        }
                     }
                 }
+                xPrev = xCur;
+                yPrev = yCur;
             }
-            xPrev = xCur;
-            yPrev = yCur;
+        } else {
+            const double invStep = 1.0 / xStep;
+            for (int c = 0; c < pixelWidth; ++c) {
+                int i0 = int(std::ceil(double(c) * invStep - double(startSlot) - 1e-9));
+                int i1 = (c == pixelWidth - 1)
+                             ? visible
+                             : int(std::ceil(double(c + 1) * invStep - double(startSlot)
+                                             - 1e-9));
+                i0 = qBound(0, i0, visible);
+                i1 = qBound(0, i1, visible);
+                if (i1 <= i0)
+                    continue;
+                quint16 mn = 0;
+                quint16 mx = 0;
+                rangeMinMax(channel, startIndex + i0, startIndex + i1, mn, mx);
+                const double yTop = bottomLimit - (double(mx) - low) * yScale;
+                const double yBottom = bottomLimit - (double(mn) - low) * yScale;
+                addY(c, yTop);
+                addY(c, yBottom);
+            }
         }
 
         painter.setPen(Qt::NoPen);
         painter.setBrush(color);
-        const int minTop = qMax(int(area.top()), 0);
-        const int maxBottom = qMin(int(area.bottom()), height() - 1);
         for (int c = 0; c < pixelWidth; ++c) {
             if (colTop[c] > colBottom[c])
                 continue;
@@ -522,17 +798,21 @@ void ChargeWavePlot::paintEvent(QPaintEvent *)
             painter.fillRect(x, top, 1, bottom - top + 1, color);
         }
 
-        // 最新点高亮
-        const QPointF last(xPrev, yPrev);
-        QColor halo = color;
-        halo.setAlpha(dark ? 80 : 55);
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(halo);
-        painter.drawEllipse(last, 6.0, 6.0);
-        painter.setBrush(color);
-        painter.drawEllipse(last, 3.2, 3.2);
-        painter.setRenderHint(QPainter::Antialiasing, false);
+        if (m_viewEndOffset == 0) {
+            const double lastX = area.left() + double(startSlot + visible - 1) * xStep;
+            const double lastY =
+                bottomLimit - (double(channel.values.at(endIndex - 1)) - low) * yScale;
+            const QPointF last(lastX, lastY);
+            QColor halo = color;
+            halo.setAlpha(dark ? 80 : 55);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(halo);
+            painter.drawEllipse(last, 6.0, 6.0);
+            painter.setBrush(color);
+            painter.drawEllipse(last, 3.2, 3.2);
+            painter.setRenderHint(QPainter::Antialiasing, false);
+        }
     }
 }
 

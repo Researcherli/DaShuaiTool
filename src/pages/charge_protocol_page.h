@@ -10,12 +10,9 @@
 #include <QtGlobal>
 
 class QComboBox;
-class QEvent;
-class QGridLayout;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
-class QScrollArea;
 class QSpinBox;
 class QStackedWidget;
 
@@ -25,9 +22,11 @@ class ChargeCdcClient;
 class ChargeUsb3Client;
 class ChargeWavePlot;
 class PillButton;
+class SegmentSwitcher;
 class SidebarItem;
+class StatusPill;
 
-/// 充电协议独立子界面：设备连接栏 + 协议测试 / 电压波形 / 运行日志三个分页。
+/// 充电协议独立子界面：顶部连接栏 + 左侧功能导航 + 协议测试 / 参数调节 / 自定义命令 / 电压波形 / 运行日志。
 class ChargeProtocolPage : public QWidget
 {
     Q_OBJECT
@@ -36,23 +35,20 @@ public:
     explicit ChargeProtocolPage(QWidget *parent = nullptr);
     ~ChargeProtocolPage() override;
 
-protected:
-    bool eventFilter(QObject *watched, QEvent *event) override;
-
 private:
     enum class Role { Text, Muted, Faint, Accent, Success, Warning, Danger };
     enum class WaveStatus { Idle, Waiting, Streaming, Stopped };
-    enum class Tab { Protocol = 0, Wave = 1, Log = 2 };
+    enum class Tab { Protocol = 0, Parameters = 1, Custom = 2, Wave = 3, Log = 4 };
     enum class Mode { Cdc = 0, Usb3 = 1 };
 
     void build();
     QWidget *buildConnectionBar(QWidget *parent);
-    QWidget *buildTabBar(QWidget *parent);
+    QWidget *buildNavigation(QWidget *parent);
     QWidget *buildProtocolTab();
     QWidget *buildProtocolListCard(QWidget *parent);
-    QWidget *buildParameterCard(QWidget *parent);
-    QWidget *buildCustomCard(QWidget *parent);
-    QWidget *buildPreviewCard(QWidget *parent);
+    QWidget *buildPreviewCard(QWidget *parent, QPlainTextEdit **preview, const QString &objectName);
+    QWidget *buildParameterTab();
+    QWidget *buildCustomTab();
     QWidget *buildWaveTab();
     QWidget *buildValueCard(QWidget *parent);
     QWidget *buildStatusCard(QWidget *parent);
@@ -78,7 +74,6 @@ private:
     void selectMode(Mode mode);
     void updateModeUi();
     void refreshSerialPorts();
-    void updateProtocolLayout();
 
     bool hasClient() const;
     bool isClientOpen() const;
@@ -117,7 +112,7 @@ private:
         QLabel *value = nullptr;
     };
 
-    QVector<SidebarItem *> m_modeNav;
+    QVector<SidebarItem *> m_pageNav;
     Mode m_mode = Mode::Cdc;
     ChargeUsb3Client *m_usb3Client = nullptr;
     ChargeCdcClient *m_cdcClient = nullptr;
@@ -128,7 +123,8 @@ private:
 
     QLabel *m_deviceBadge = nullptr;
     QLabel *m_deviceTitle = nullptr;
-    QLabel *m_statusLabel = nullptr;
+    StatusPill *m_statusLabel = nullptr;
+    SegmentSwitcher *m_modeSwitch = nullptr;
     QWidget *m_usb3Controls = nullptr;
     QWidget *m_cdcControls = nullptr;
     QSpinBox *m_deviceIndex = nullptr;
@@ -136,7 +132,6 @@ private:
     PillButton *m_refreshPortsButton = nullptr;
     PillButton *m_connectButton = nullptr;
 
-    QVector<PillButton *> m_tabButtons;
     QStackedWidget *m_stack = nullptr;
     int m_currentTab = 0;
 
@@ -148,16 +143,19 @@ private:
     QLineEdit *m_customEdit = nullptr;
     PillButton *m_sendButton = nullptr;
     QLabel *m_transportHintLabel = nullptr;
-    QPlainTextEdit *m_logPreview = nullptr;
+    QPlainTextEdit *m_protocolPreview = nullptr;
+    QPlainTextEdit *m_parameterPreview = nullptr;
+    QPlainTextEdit *m_customPreview = nullptr;
     QPlainTextEdit *m_logView = nullptr;
 
-    QVector<PillButton *> m_groupButtons;
+    SegmentSwitcher *m_waveGroupSwitch = nullptr;
     PillButton *m_stopWaveButton = nullptr;
     PillButton *m_zoomXAxisButton = nullptr;
     PillButton *m_zoomYAxisButton = nullptr;
     PillButton *m_zoomResetButton = nullptr;
+    PillButton *m_zoomFitAllButton = nullptr;
     ChargeWavePlot *m_plot = nullptr;
-    QLabel *m_waveStatusLabel = nullptr;
+    StatusPill *m_waveStatusLabel = nullptr;
     QLabel *m_waveHintLabel = nullptr;
     QLabel *m_plotSubtitleLabel = nullptr;
     QLabel *m_zoomStateLabel = nullptr;
@@ -172,11 +170,6 @@ private:
     QString m_waveStatusText;
 
     QVector<LabelRef> m_labels;
-
-    QScrollArea *m_protocolScroll = nullptr;
-    QGridLayout *m_protocolGrid = nullptr;
-    QWidget *m_protocolRightPane = nullptr;
-    int m_protocolLayoutMode = -1;
 
     int m_activeGroup = 0;
     bool m_waveRunning = false;

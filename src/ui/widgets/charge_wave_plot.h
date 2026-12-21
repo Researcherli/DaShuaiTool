@@ -12,7 +12,7 @@ class QWheelEvent;
 
 namespace dsto {
 
-/// 充电协议波形图：主题自适应、批量追加、实时滚动窗口、X/Y 轴独立缩放。
+/// 充电协议波形图：完整历史缓存、实时滚动窗口、X/Y 轴连续缩放与拖动平移。
 class ChargeWavePlot : public QWidget
 {
     Q_OBJECT
@@ -25,12 +25,9 @@ public:
     /// 设置通道名并清空历史数据（切换分组时调用，同时重置缩放）
     void setChannels(const QStringList &names);
     QStringList channelNames() const { return m_names; }
-    int channelCount() const { return m_series.size(); }
+    int channelCount() const { return m_channels.size(); }
 
     void setPlaceholder(const QString &text);
-    /// 历史缓存上限（默认 4800 点 ≈ 24 秒）
-    void setMaxPoints(int points);
-    int maxPoints() const { return m_maxPoints; }
     /// 当前显示窗口点数（随 X 轴缩放变化）
     int visiblePoints() const { return m_viewPoints; }
     void setPeriodMs(quint16 periodMs);
@@ -47,11 +44,14 @@ public:
 
     double zoomX() const { return m_zoomX; }
     double zoomY() const { return m_zoomY; }
-    bool isZoomed() const { return !qFuzzyCompare(m_zoomX, 1.0) || !qFuzzyCompare(m_zoomY, 1.0); }
+    bool isZoomed() const;
+    bool isViewingHistory() const { return m_viewEndOffset > 0 && m_samples > 0; }
+    int viewEndOffset() const { return m_viewEndOffset; }
     bool zoomXIn();
     bool zoomXOut();
     bool zoomYIn();
     bool zoomYOut();
+    bool fitAll();
     bool resetZoom();
 
     /// Ctrl + 滚轮缩放的轴（由页面上的 X 轴 / Y 轴选择按钮指定）
@@ -64,22 +64,42 @@ signals:
 protected:
     void paintEvent(QPaintEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
     void mouseDoubleClickEvent(QMouseEvent *event) override;
 
 private:
+    struct ChannelData
+    {
+        QVector<quint16> values;
+        QVector<quint16> blockMin;
+        QVector<quint16> blockMax;
+    };
+
     void syncViewPoints();
+    bool zoomXBy(double factor, double anchorRatio);
+    bool zoomYBy(double factor);
+    bool setViewEndOffset(int offset);
+    void rebuildChannelBlocks(ChannelData &channel, int firstSample);
+    void rangeMinMax(const ChannelData &channel, int start, int end, quint16 &minOut,
+                     quint16 &maxOut) const;
 
     QStringList m_names;
     QString m_placeholder;
-    QVector<QVector<double>> m_series;
-    int m_maxPoints = 4800;
+    QVector<ChannelData> m_channels;
     int m_baseViewPoints = 1200;
     int m_viewPoints = 1200;
     quint16 m_periodMs = 5;
     int m_samples = 0;
+    int m_viewEndOffset = 0;
     double m_zoomX = 1.0;
     double m_zoomY = 1.0;
     ZoomAxis m_zoomAxis = ZoomAxis::X;
+
+    bool m_dragging = false;
+    double m_dragStartX = 0.0;
+    int m_dragStartOffset = 0;
 };
 
 } // namespace dsto
