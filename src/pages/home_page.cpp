@@ -407,11 +407,11 @@ void HomePage::build()
     grid->setHorizontalSpacing(12);
     grid->setVerticalSpacing(12);
 
-    constexpr int columns = 3;
+    const QList<Module *> modules = ModuleRegistry::instance().homeModules();
+    const int columns = qMax(1, qMin(2, int(modules.size())));
     for (int c = 0; c < columns; ++c)
         grid->setColumnStretch(c, 1);
 
-    const QList<Module *> modules = ModuleRegistry::instance().homeModules();
     for (int i = 0; i < modules.size(); ++i) {
         auto *tile = new FeatureTile(modules.at(i), m_moduleSection);
         connect(tile, &FeatureTile::activated, this, &HomePage::navigateRequested);

@@ -3,30 +3,32 @@
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <QFont>
-#include <QPair>
+#include <QHash>
 #include <QString>
 #include <QVector>
 #include <QWidget>
 #include <QtGlobal>
 
+class QCheckBox;
+class QAbstractButton;
 class QComboBox;
 class QLabel;
-class QLineEdit;
-class QPlainTextEdit;
+class QScrollArea;
 class QSpinBox;
+class QSplitter;
 class QStackedWidget;
 
 namespace dsto {
 
+class ChargeConsolePanel;
 class ChargeCdcClient;
 class ChargeUsb3Client;
 class ChargeWavePlot;
 class PillButton;
 class SegmentSwitcher;
-class SidebarItem;
 class StatusPill;
 
-/// 充电协议独立子界面：顶部连接栏 + 左侧功能导航 + 协议测试 / 参数调节 / 自定义命令 / 电压波形 / 运行日志。
+/// 充电协议工作台：顶部连接栏 + 协议调试/电压波形切换 + 右侧常驻输出与自定义命令。
 class ChargeProtocolPage : public QWidget
 {
     Q_OBJECT
@@ -38,25 +40,26 @@ public:
 private:
     enum class Role { Text, Muted, Faint, Accent, Success, Warning, Danger };
     enum class WaveStatus { Idle, Waiting, Streaming, Stopped };
-    enum class Tab { Protocol = 0, Parameters = 1, Custom = 2, Wave = 3, Log = 4 };
+    enum class View { Protocol = 0, Wave = 1 };
     enum class Mode { Cdc = 0, Usb3 = 1 };
 
     void build();
     QWidget *buildConnectionBar(QWidget *parent);
-    QWidget *buildNavigation(QWidget *parent);
-    QWidget *buildProtocolTab();
-    QWidget *buildProtocolListCard(QWidget *parent);
-    QWidget *buildPreviewCard(QWidget *parent, QPlainTextEdit **preview, const QString &objectName);
-    QWidget *buildParameterTab();
-    QWidget *buildCustomTab();
-    QWidget *buildWaveTab();
+    QWidget *buildProtocolWorkbench();
+    QWidget *buildQuickCard(QWidget *parent);
+    QWidget *buildProtocolLaunchCard(QWidget *parent);
+    QWidget *buildParameterCard(QWidget *parent);
+    QWidget *buildTfcpCard(QWidget *parent);
+    QWidget *buildVsCard(QWidget *parent);
+    QWidget *buildWaveView();
     QWidget *buildValueCard(QWidget *parent);
     QWidget *buildStatusCard(QWidget *parent);
-    QWidget *buildLogTab();
     QLabel *makeLabel(const QString &text, int pixelSize, QFont::Weight weight, Role role,
                       QWidget *parent);
 
-    void selectTab(int index);
+    void selectView(int index);
+    void selectProtocol(const QString &proto, bool sendLaunch);
+    void updateProtocolControls();
     void refreshTheme();
     void updateStatusColor();
     void updateWaveStatusColor();
@@ -86,7 +89,10 @@ private:
     void connectDevice();
     void disconnectDevice();
     bool sendCommandLine(const QString &line);
-    void sendCustomCommand();
+    void sendQuickInfo();
+    void sendVsConfig();
+    void sendTfcpVset();
+    void sendTfcpSniff();
     void setWaveGroup(int group);
     void stopWave();
 
@@ -112,7 +118,6 @@ private:
         QLabel *value = nullptr;
     };
 
-    QVector<SidebarItem *> m_pageNav;
     Mode m_mode = Mode::Cdc;
     ChargeUsb3Client *m_usb3Client = nullptr;
     ChargeCdcClient *m_cdcClient = nullptr;
@@ -132,21 +137,37 @@ private:
     PillButton *m_refreshPortsButton = nullptr;
     PillButton *m_connectButton = nullptr;
 
-    QStackedWidget *m_stack = nullptr;
-    int m_currentTab = 0;
+    SegmentSwitcher *m_viewSwitch = nullptr;
+    QStackedWidget *m_viewStack = nullptr;
 
+    QString m_selectedProto = QStringLiteral("tfcp");
+    QHash<QString, QAbstractButton *> m_protoTiles;
+    QLabel *m_activeProtoLabel = nullptr;
+    QLabel *m_protoHintLabel = nullptr;
     QSpinBox *m_fixIndex = nullptr;
     PillButton *m_fixButton = nullptr;
     QComboBox *m_adjDir = nullptr;
     QSpinBox *m_adjMv = nullptr;
     PillButton *m_adjButton = nullptr;
-    QLineEdit *m_customEdit = nullptr;
-    PillButton *m_sendButton = nullptr;
-    QLabel *m_transportHintLabel = nullptr;
-    QPlainTextEdit *m_protocolPreview = nullptr;
-    QPlainTextEdit *m_parameterPreview = nullptr;
-    QPlainTextEdit *m_customPreview = nullptr;
-    QPlainTextEdit *m_logView = nullptr;
+
+    QWidget *m_tfcpPanel = nullptr;
+    QSpinBox *m_vsetMv = nullptr;
+    QSpinBox *m_vsetMa = nullptr;
+    QCheckBox *m_vsetUseMa = nullptr;
+    QComboBox *m_sniffSwap = nullptr;
+    QSpinBox *m_sniffMv = nullptr;
+    QSpinBox *m_sniffMs = nullptr;
+
+    QWidget *m_vsPanel = nullptr;
+    QLabel *m_vsTitleLabel = nullptr;
+    QComboBox *m_vsSwap = nullptr;
+    QSpinBox *m_vsMv = nullptr;
+    PillButton *m_vsInfoButton = nullptr;
+
+    ChargeConsolePanel *m_console = nullptr;
+    QScrollArea *m_controlScroll = nullptr;
+    QSplitter *m_workbenchSplitter = nullptr;
+    PillButton *m_leftPaneToggleButton = nullptr;
 
     SegmentSwitcher *m_waveGroupSwitch = nullptr;
     PillButton *m_stopWaveButton = nullptr;

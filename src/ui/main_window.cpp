@@ -7,8 +7,6 @@
 #include "core/router.h"
 #include "core/settings_store.h"
 #include "pages/home_page.h"
-#include "pages/markdown_page.h"
-#include "pages/placeholder_page.h"
 #include "pages/settings_page.h"
 #include "platform/window_chrome.h"
 #include "ui/backdrop.h"
@@ -17,7 +15,6 @@
 
 #include <QApplication>
 #include <QCloseEvent>
-#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QMouseEvent>
 #include <QScreen>
@@ -110,12 +107,6 @@ void MainWindow::setupUi()
     });
     connect(m_titleBar, &TitleBar::closeRequested, this, &QWidget::close);
     connect(m_titleBar, &TitleBar::backRequested, this, [this]() {
-        if (m_currentId == QStringLiteral("markdown") && m_router) {
-            if (auto *page = qobject_cast<MarkdownPage *>(m_router->currentPage());
-                page && !page->maybeSave()) {
-                return;
-            }
-        }
         const QString target = m_lastPage.isEmpty() ? QStringLiteral("home") : m_lastPage;
         navigateToInternal(target, true);
     });
@@ -134,14 +125,7 @@ void MainWindow::setupRoutes()
 
     for (Module *module : ModuleRegistry::instance().all()) {
         m_router->registerPage(module->id(), [this, module](QWidget *parent) -> QWidget * {
-            QWidget *page = module->createPage(parent);
-            if (!page) {
-                auto *placeholder = new PlaceholderPage(module, parent);
-                connect(placeholder, &PlaceholderPage::backRequested, this,
-                        [this]() { navigateToInternal(QStringLiteral("home"), true); });
-                page = placeholder;
-            }
-            return page;
+            return module->createPage(parent);
         });
     }
 
@@ -167,23 +151,6 @@ void MainWindow::setupRoutes()
 void MainWindow::showPage(const QString &id)
 {
     navigateToInternal(id, false);
-}
-
-void MainWindow::openMarkdownPath(const QString &path)
-{
-    const QFileInfo info(path);
-    if (!info.exists())
-        return;
-
-    navigateToInternal(QStringLiteral("markdown"), false);
-    auto *page = qobject_cast<MarkdownPage *>(m_router ? m_router->currentPage() : nullptr);
-    if (!page)
-        return;
-
-    if (info.isDir())
-        page->openFolder(info.absoluteFilePath());
-    else
-        page->openFile(info.absoluteFilePath());
 }
 
 void MainWindow::navigateTo(const QString &id)
@@ -396,14 +363,6 @@ void MainWindow::changeEvent(QEvent *event)
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
-    if (m_currentId == QStringLiteral("markdown") && m_router) {
-        if (auto *page = qobject_cast<MarkdownPage *>(m_router->currentPage());
-            page && !page->maybeSave()) {
-            event->ignore();
-            return;
-        }
-    }
-
     QString savePage = m_currentId;
     if (ModuleRegistry::instance().find(savePage))
         savePage = m_lastPage;

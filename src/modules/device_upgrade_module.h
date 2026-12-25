@@ -20,7 +20,7 @@ public:
     bool available() const override { return true; }
     QString category() const override { return QStringLiteral("开发调试"); }
     QSize preferredWindowSize() const override { return QSize(1240, 830); }
-    QSize minimumWindowSize() const override { return QSize(1080, 740); }
+    QSize minimumWindowSize() const override { return QSize(1060, 700); }
 
     QWidget *createPage(QWidget *parent) override;
 };

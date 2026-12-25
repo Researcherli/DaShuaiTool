@@ -22,11 +22,10 @@ class QStackedWidget;
 namespace dsto {
 
 class PillButton;
-class SidebarItem;
 class StatusPill;
 class ThinProgressBar;
 
-/// 设备升级页：连接 JCID 设备、管理固件库、执行串口 OTA 升级并查看通信日志。
+/// 设备升级页：单屏工作台（固件选择 + 设备与升级进度 + 常驻通信日志）。
 class DeviceUpgradePage : public QWidget
 {
     Q_OBJECT
@@ -38,7 +37,6 @@ public:
 private:
     enum class Role { Text, Muted, Faint, Accent, Success, Warning, Danger };
     enum class TaskStatus { Idle, Running, Success, Error, Cancelled };
-    enum class Tab { Library = 0, Task = 1, Log = 2 };
 
     struct LabelRef
     {
@@ -55,16 +53,11 @@ private:
     };
 
     void build();
-    void selectTab(int index);
     QWidget *buildConnectionCard(QWidget *parent);
-    QWidget *buildNavigation(QWidget *parent);
-    QWidget *buildLibraryPage();
-    QWidget *buildLibraryCard(QWidget *parent);
-    QWidget *buildFirmwareDetailCard(QWidget *parent);
+    QWidget *buildFirmwarePanel(QWidget *parent);
     QWidget *buildEmptyLibraryState(QWidget *parent);
-    QWidget *buildTaskPage();
-    QWidget *buildGuidanceCard(QWidget *parent);
-    QWidget *buildLogPage();
+    QWidget *buildTaskPanel(QWidget *parent);
+    QWidget *buildLogCard(QWidget *parent);
     QLabel *makeLabel(const QString &text, int pixelSize, QFont::Weight weight, Role role,
                       QWidget *parent);
 
@@ -120,10 +113,6 @@ private:
     int m_selectedRow = -1;
     bool m_selectedValid = false;
 
-    QStackedWidget *m_stack = nullptr;
-    int m_currentTab = 0;
-    QVector<SidebarItem *> m_pageNav;
-
     QLabel *m_deviceBadge = nullptr;
     QLabel *m_titleLabel = nullptr;
     StatusPill *m_topStatusLabel = nullptr;
@@ -144,19 +133,6 @@ private:
     PillButton *m_removeButton = nullptr;
     PillButton *m_openDirButton = nullptr;
 
-    QLabel *m_detailIconBadge = nullptr;
-    QLabel *m_detailNameLabel = nullptr;
-    QLabel *m_detailSubLabel = nullptr;
-    QLabel *m_detailDeviceValue = nullptr;
-    QLabel *m_detailVersionValue = nullptr;
-    QLabel *m_detailSizeValue = nullptr;
-    QLabel *m_detailPayloadValue = nullptr;
-    QLabel *m_detailScopeValue = nullptr;
-    QLabel *m_detailCrcValue = nullptr;
-    QLabel *m_detailTimeValue = nullptr;
-    QLabel *m_detailExtraLabel = nullptr;
-    QLabel *m_detailErrorLabel = nullptr;
-
     QLabel *m_identityValue = nullptr;
     QLabel *m_modelValue = nullptr;
     QLabel *m_versionValue = nullptr;
@@ -164,7 +140,9 @@ private:
     QLabel *m_fwNameLabel = nullptr;
     QLabel *m_fwInfoLabel = nullptr;
     QLabel *m_fwExtraLabel = nullptr;
+    QLabel *m_fwMetaLabel = nullptr;
     QLabel *m_fwErrorLabel = nullptr;
+    QLabel *m_matchHintLabel = nullptr;
     ThinProgressBar *m_progressBar = nullptr;
     QLabel *m_progressLabel = nullptr;
     QLabel *m_progressDetailLabel = nullptr;

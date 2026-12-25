@@ -163,16 +163,6 @@ if ($crtDir) {
     Write-Warning "未找到 VC 运行库目录，目标机器需要自行安装 VC++ 2015-2022 运行时"
 }
 
-# ---------------------------------------------------------------- WebView2
-Write-Step "部署 WebView2 Loader"
-$webview2Loader = Join-Path $PSScriptRoot "..\third_party\webview2\x64\WebView2Loader.dll"
-if (Test-Path $webview2Loader) {
-    Copy-Item $webview2Loader $Stage -Force
-    Write-Host "已复制 WebView2Loader.dll（Markdown 预览依赖）"
-} else {
-    Fail "找不到 third_party\webview2\x64\WebView2Loader.dll"
-}
-
 # ---------------------------------------------------------------- 打包
 Write-Step "打包 zip"
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
@@ -279,7 +269,7 @@ $notes = @(
 ) + @($commits) + @(
     ""
     "### 安装"
-    "下载 ``DaSTo-$Version-setup.exe`` 运行安装。程序会安装到当前用户目录，不需要管理员权限。"
+    "下载 ``DaSTo-$Version-setup.exe`` 运行安装（需管理员权限，可在安装向导中选择安装目录）。"
     ""
     "### 便携版"
     "``DaSTo-$Version-win64.zip`` 解压即用，无需安装。"

@@ -26,12 +26,8 @@ set(DSTO_SOURCES
     src/core/router.cpp
     src/core/settings_store.h
     src/core/settings_store.cpp
-    src/core/system_info.h
-    src/core/system_info.cpp
     src/core/update_service.h
     src/core/update_service.cpp
-    src/core/serial_session.h
-    src/core/serial_session.cpp
     src/core/charge_usb3_client.h
     src/core/charge_usb3_client.cpp
     src/core/charge_cdc_client.h
@@ -45,8 +41,6 @@ set(DSTO_SOURCES
 
     src/platform/window_chrome.h
     src/platform/window_chrome.cpp
-    src/platform/file_association.h
-    src/platform/file_association.cpp
 
     src/ui/backdrop.h
     src/ui/backdrop.cpp
@@ -65,26 +59,14 @@ set(DSTO_SOURCES
     src/ui/widgets/icon_button.cpp
     src/ui/widgets/pill_button.h
     src/ui/widgets/pill_button.cpp
-    src/ui/widgets/search_field.h
-    src/ui/widgets/search_field.cpp
     src/ui/widgets/section_header.h
     src/ui/widgets/section_header.cpp
     src/ui/widgets/feature_tile.h
     src/ui/widgets/feature_tile.cpp
-    src/ui/widgets/bit_grid.h
-    src/ui/widgets/bit_grid.cpp
-    src/ui/widgets/webview.h
-    src/ui/widgets/webview.cpp
-    src/ui/widgets/arc_progress.h
-    src/ui/widgets/arc_progress.cpp
     src/ui/widgets/thin_progress_bar.h
     src/ui/widgets/thin_progress_bar.cpp
-    src/ui/widgets/serial_plot.h
-    src/ui/widgets/serial_plot.cpp
     src/ui/widgets/charge_wave_plot.h
     src/ui/widgets/charge_wave_plot.cpp
-    src/ui/widgets/serial_highlight.h
-    src/ui/widgets/serial_highlight.cpp
     src/ui/widgets/status_pill.h
     src/ui/widgets/status_pill.cpp
     src/ui/widgets/chevron_combo_box.h
@@ -92,33 +74,13 @@ set(DSTO_SOURCES
 
     src/pages/home_page.h
     src/pages/home_page.cpp
-    src/pages/placeholder_page.h
-    src/pages/placeholder_page.cpp
     src/pages/settings_page.h
     src/pages/settings_page.cpp
-    src/pages/system_info_page.h
-    src/pages/system_info_page.cpp
-    src/pages/base_converter_page.h
-    src/pages/base_converter_page.cpp
-    src/pages/markdown_page.h
-    src/pages/markdown_page.cpp
-    src/pages/serial_page.h
-    src/pages/serial_page.cpp
-    src/pages/serial_multi_view.h
-    src/pages/serial_multi_view.cpp
     src/pages/charge_protocol_page.h
     src/pages/charge_protocol_page.cpp
     src/pages/device_upgrade_page.h
     src/pages/device_upgrade_page.cpp
 
-    src/modules/system_info_module.h
-    src/modules/system_info_module.cpp
-    src/modules/base_converter_module.h
-    src/modules/base_converter_module.cpp
-    src/modules/markdown_module.h
-    src/modules/markdown_module.cpp
-    src/modules/serial_module.h
-    src/modules/serial_module.cpp
     src/modules/charge_protocol_module.h
     src/modules/charge_protocol_module.cpp
     src/modules/device_upgrade_module.h
@@ -153,12 +115,6 @@ target_link_libraries(DaSTo
 if(WIN32)
     # DWM 圆角与深色边框
     target_link_libraries(DaSTo PRIVATE dwmapi shell32)
-
-    # Edge WebView2：Markdown 预览用 Chromium 渲染
-    target_include_directories(DaSTo PRIVATE third_party/webview2/include)
-    target_link_libraries(
-        DaSTo PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/webview2/x64/WebView2Loader.dll.lib")
 endif()
 
 install(TARGETS DaSTo

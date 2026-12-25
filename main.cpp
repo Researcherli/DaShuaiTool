@@ -2,12 +2,8 @@
 #include "app/icons.h"
 #include "app/theme.h"
 #include "core/module_registry.h"
-#include "modules/base_converter_module.h"
 #include "modules/charge_protocol_module.h"
 #include "modules/device_upgrade_module.h"
-#include "modules/markdown_module.h"
-#include "modules/serial_module.h"
-#include "modules/system_info_module.h"
 #include "ui/main_window.h"
 #include "ui/splash.h"
 
@@ -15,7 +11,6 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
-#include <QFileInfo>
 #include <QTextStream>
 #include <QGuiApplication>
 #include <QTimer>
@@ -65,10 +60,6 @@ int main(int argc, char *argv[])
     }
 
     // 注册功能模块：新增工具只需在这里加一行
-    dsto::ModuleRegistry::instance().add(std::make_unique<dsto::SystemInfoModule>());
-    dsto::ModuleRegistry::instance().add(std::make_unique<dsto::BaseConverterModule>());
-    dsto::ModuleRegistry::instance().add(std::make_unique<dsto::MarkdownModule>());
-    dsto::ModuleRegistry::instance().add(std::make_unique<dsto::SerialModule>());
     dsto::ModuleRegistry::instance().add(std::make_unique<dsto::ChargeProtocolModule>());
     dsto::ModuleRegistry::instance().add(std::make_unique<dsto::DeviceUpgradeModule>());
 
@@ -104,24 +95,6 @@ int main(int argc, char *argv[])
                    << " total=" << startupTimer.elapsed() << "\n";
         }
         return 0;
-    }
-
-    // 文件关联 / 命令行：DaSTo.exe <文件或文件夹>，启动后直接进入 Markdown
-    for (int i = 1; i < arguments.size(); ++i) {
-        const QString argument = arguments.at(i);
-        if (argument.startsWith(QStringLiteral("--")))
-            continue;
-
-        const QFileInfo info(argument);
-        if (!info.exists())
-            continue;
-
-        const QString suffix = info.suffix().toLower();
-        if (info.isDir() || suffix == QStringLiteral("md")
-            || suffix == QStringLiteral("markdown")) {
-            window.openMarkdownPath(info.absoluteFilePath());
-            break;
-        }
     }
 
     // 调试辅助：--page=模块id 直达指定页面

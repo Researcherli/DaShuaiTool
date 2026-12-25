@@ -4,38 +4,58 @@
 #include "app/theme.h"
 #include "core/charge_cdc_client.h"
 #include "core/charge_usb3_client.h"
-#include "ui/sidebar.h"
+#include "core/settings_store.h"
 #include "ui/widgets/charge_wave_plot.h"
 #include "ui/widgets/chevron_combo_box.h"
 #include "ui/widgets/glass_card.h"
 #include "ui/widgets/pill_button.h"
 #include "ui/widgets/status_pill.h"
 
+#include <QAbstractButton>
 #include <QAbstractSpinBox>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDateTime>
+#include <QDir>
 #include <QEnterEvent>
 #include <QEvent>
+#include <QFile>
+#include <QFileDialog>
+#include <QFontDatabase>
 #include <QFontMetrics>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPlainTextEdit>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSerialPortInfo>
 #include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QSpinBox>
+#include <QSplitter>
 #include <QStackedWidget>
+#include <QStandardPaths>
+#include <QTextCharFormat>
 #include <QTextCursor>
+#include <QTextDocument>
+#include <QTextEdit>
+#include <QTextStream>
+#include <QTimer>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include <algorithm>
+#include <deque>
 #include <cmath>
 #include <functional>
 #include <utility>
@@ -135,21 +155,29 @@ class ActionTile : public QAbstractButton
 {
 public:
     ActionTile(const QString &title, const QString &subtitle, const QString &iconName,
-               bool highlighted, QWidget *parent = nullptr)
+               bool newBadge, QWidget *parent = nullptr)
         : QAbstractButton(parent)
         , m_title(title)
         , m_subtitle(subtitle)
         , m_iconName(iconName)
-        , m_highlighted(highlighted)
+        , m_newBadge(newBadge)
     {
         setText(title);
         setCursor(Qt::PointingHandCursor);
         setFocusPolicy(Qt::NoFocus);
         setAttribute(Qt::WA_Hover, true);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        setMinimumHeight(72);
-        setMinimumWidth(108);
+        setMinimumHeight(56);
+        setMinimumWidth(80);
         connect(&Theme::instance(), &Theme::changed, this, qOverload<>(&QWidget::update));
+    }
+
+    void setHighlighted(bool highlighted)
+    {
+        if (m_highlighted == highlighted)
+            return;
+        m_highlighted = highlighted;
+        update();
     }
 
 protected:
@@ -227,22 +255,34 @@ protected:
         if (textWidth <= 8.0)
             return;
 
-        const QFont titleFont = uiFont(13, QFont::DemiBold);
-        const QFont subFont = uiFont(11);
+        const QFont titleFont = uiFont(12, QFont::DemiBold);
+        const QFont subFont = uiFont(10);
         const QFontMetrics titleMetrics(titleFont);
         const QFontMetrics subMetrics(subFont);
-        const qreal totalHeight = titleMetrics.height() + 3.0 + subMetrics.height();
+        const qreal totalHeight = titleMetrics.height() + 2.0 + subMetrics.height();
         const qreal top = box.center().y() - totalHeight / 2.0;
+
+        qreal titleWidth = textWidth;
+        if (m_newBadge) {
+            const QRectF badgeRect(box.right() - 38.0, top, 30.0, 18.0);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(Theme::withAlpha(palette.accent, dark ? 0.20 : 0.12));
+            painter.drawRoundedRect(badgeRect, 6.0, 6.0);
+            painter.setFont(uiFont(9, QFont::DemiBold));
+            painter.setPen(palette.accent);
+            painter.drawText(badgeRect, Qt::AlignCenter, QStringLiteral("新增"));
+            titleWidth = qMax<qreal>(0.0, textWidth - 40.0);
+        }
 
         painter.setFont(titleFont);
         painter.setPen(titleColor);
-        painter.drawText(QRectF(left, top, textWidth, titleMetrics.height()),
+        painter.drawText(QRectF(left, top, titleWidth, titleMetrics.height()),
                          Qt::AlignLeft | Qt::AlignVCenter,
-                         titleMetrics.elidedText(m_title, Qt::ElideRight, int(textWidth)));
+                         titleMetrics.elidedText(m_title, Qt::ElideRight, int(titleWidth)));
 
         painter.setFont(subFont);
         painter.setPen(subColor);
-        painter.drawText(QRectF(left, top + titleMetrics.height() + 3.0, textWidth,
+        painter.drawText(QRectF(left, top + titleMetrics.height() + 2.0, textWidth,
                                 subMetrics.height()),
                          Qt::AlignLeft | Qt::AlignVCenter,
                          subMetrics.elidedText(m_subtitle, Qt::ElideRight, int(textWidth)));
@@ -253,6 +293,74 @@ private:
     QString m_subtitle;
     QString m_iconName;
     bool m_highlighted = false;
+    bool m_newBadge = false;
+};
+
+QFont consoleMonoFont(int pixelSize)
+{
+    QFont font(QStringLiteral("Consolas"));
+    font.setStyleHint(QFont::Monospace);
+    font.setPixelSize(pixelSize);
+    font.setKerning(false);
+    return font;
+}
+
+QString consoleByteText(qint64 bytes)
+{
+    if (bytes < 1024)
+        return QStringLiteral("%1 B").arg(bytes);
+    if (bytes < 1024 * 1024)
+        return QStringLiteral("%1 KB").arg(bytes / 1024.0, 0, 'f', 1);
+    return QStringLiteral("%1 MB").arg(bytes / (1024.0 * 1024.0), 0, 'f', 2);
+}
+
+/// 只拦截 Ctrl+滚轮用于缩放字号，普通滚轮照常翻日志。
+class ConsoleLogView : public QPlainTextEdit
+{
+public:
+    using QPlainTextEdit::QPlainTextEdit;
+    std::function<void(int)> onZoomStep;
+
+protected:
+    void wheelEvent(QWheelEvent *event) override
+    {
+        if (event->modifiers() & Qt::ControlModifier) {
+            const int dy = event->angleDelta().y();
+            if (dy != 0 && onZoomStep)
+                onZoomStep(dy > 0 ? 1 : -1);
+            event->accept();
+            return;
+        }
+        QPlainTextEdit::wheelEvent(event);
+    }
+};
+
+/// 支持 ↑/↓ 翻阅历史命令的单行输入框。
+class CommandLineEdit : public QLineEdit
+{
+public:
+    using QLineEdit::QLineEdit;
+    std::function<void()> onHistoryUp;
+    std::function<void()> onHistoryDown;
+
+protected:
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        if (event->key() == Qt::Key_Up) {
+            if (onHistoryUp)
+                onHistoryUp();
+            event->accept();
+            return;
+        }
+        if (event->key() == Qt::Key_Down) {
+            if (onHistoryDown) {
+                onHistoryDown();
+            }
+            event->accept();
+            return;
+        }
+        QLineEdit::keyPressEvent(event);
+    }
 };
 
 } // namespace
@@ -412,6 +520,762 @@ private:
     int m_hover = -1;
 };
 
+/// 串口助手式控制台：等宽日志、行缓冲分包、过滤/HEX/搜索、字号缩放、历史命令与导出。
+class ChargeConsolePanel : public GlassCard
+{
+public:
+    explicit ChargeConsolePanel(QWidget *parent = nullptr);
+    ~ChargeConsolePanel() override = default;
+
+    std::function<bool(const QString &)> onSendCommand;
+    std::function<void()> onQuickInfo;
+
+    void appendRx(const QString &text);
+    void appendTx(const QString &line);
+    void appendLocal(const QString &text);
+    void setPlaceholder(const QString &text);
+    void refreshTheme();
+
+private:
+    struct LogEntry
+    {
+        enum class Kind { Rx, Tx, Sys } kind = Kind::Rx;
+        QString text;
+        QByteArray bytes;
+        QString stamp;
+    };
+
+    void applyFontSize(int pixelSize, bool persist);
+    void scrollToBottom();
+    void updateBottomFollowState();
+    void flushPartialRx();
+    void pushEntry(const LogEntry &entry);
+    bool passesFilter(const LogEntry &entry) const;
+    QString renderLine(const LogEntry &entry) const;
+    void appendEntryToView(const LogEntry &entry);
+    void rebuildView(bool keepScrollPosition = true);
+    void updateSearchHighlights();
+    void findNextMatch(bool backward);
+    void copyText();
+    void exportLog();
+    void clearAll();
+    void submitInput();
+    void pushHistory(const QString &command);
+    void rebuildHistoryCombo();
+    void persistHistory();
+    void recallHistory(int step);
+    void updateStatsLabel();
+    QColor colorForEntry(const LogEntry &entry) const;
+
+    static constexpr int kMaxEntries = 20000;
+    static constexpr int kMaxHistory = 50;
+
+    ConsoleLogView *m_view = nullptr;
+    QLabel *m_titleLabel = nullptr;
+    QVector<QLabel *> m_mutedLabels;
+    PillButton *m_fontResetButton = nullptr;
+    PillButton *m_bottomButton = nullptr;
+    QLabel *m_statsLabel = nullptr;
+    QLabel *m_matchLabel = nullptr;
+    QLineEdit *m_filterEdit = nullptr;
+    QLineEdit *m_searchEdit = nullptr;
+    QCheckBox *m_showRxCheck = nullptr;
+    QCheckBox *m_showTxCheck = nullptr;
+    QCheckBox *m_timestampCheck = nullptr;
+    QCheckBox *m_autoScrollCheck = nullptr;
+    QCheckBox *m_wrapCheck = nullptr;
+    QCheckBox *m_hexCheck = nullptr;
+    CommandLineEdit *m_input = nullptr;
+    QComboBox *m_historyCombo = nullptr;
+
+    QTimer *m_partialTimer = nullptr;
+    QTimer *m_filterTimer = nullptr;
+    QTimer *m_searchTimer = nullptr;
+    QTimer *m_statsTimer = nullptr;
+
+    std::deque<LogEntry> m_entries;
+    QString m_rxPartial;
+    QStringList m_history;
+    int m_historyIndex = -1;
+    QString m_historyDraft;
+
+    int m_fontPixelSize = 13;
+    bool m_stickToBottom = true;
+    bool m_programmaticScroll = false;
+    bool m_rebuilding = false;
+    qint64 m_rxBytes = 0;
+    qint64 m_txBytes = 0;
+};
+
+ChargeConsolePanel::ChargeConsolePanel(QWidget *parent)
+    : GlassCard(parent)
+{
+    setObjectName(QStringLiteral("chargeConsoleCard"));
+    setRadius(20);
+    setContentMargins(QMargins(16, 12, 16, 14));
+    setSpacing(8);
+    setMinimumWidth(500);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+
+    SettingsStore &settings = SettingsStore::instance();
+    m_fontPixelSize = qBound(10, settings.integer(QStringLiteral("chargeConsole/fontSize"), 14), 28);
+
+    auto makeButton = [this](const QString &text, const QString &tip, int width) {
+        auto *btn = new PillButton(text, QString(), this);
+        btn->setVariant(PillButton::Variant::Ghost);
+        btn->setPill(false);
+        btn->setTextPixelSize(11);
+        btn->setFixedHeight(28);
+        btn->setMinimumWidth(width);
+        btn->setToolTip(tip);
+        return btn;
+    };
+    auto makeCheck = [this](const QString &text, const QString &tip, bool checked) {
+        auto *box = new QCheckBox(text, this);
+        box->setToolTip(tip);
+        box->setChecked(checked);
+        box->setCursor(Qt::PointingHandCursor);
+        return box;
+    };
+    auto makeFieldLabel = [this](const QString &text) {
+        auto *label = new QLabel(text, this);
+        label->setFont(uiFont(11, QFont::Normal));
+        m_mutedLabels.append(label);
+        return label;
+    };
+
+    // 第一行：标题 + 快速查询 + 字号缩放 + 导出/清空
+    auto *row1 = new QHBoxLayout;
+    row1->setContentsMargins(0, 0, 0, 0);
+    row1->setSpacing(5);
+    m_titleLabel = new QLabel(QStringLiteral("控制台"), this);
+    m_titleLabel->setFont(uiFont(14, QFont::Bold));
+    row1->addWidget(m_titleLabel, 0, Qt::AlignVCenter);
+    row1->addSpacing(4);
+
+    auto *capBtn = makeButton(QStringLiteral("cap"), QStringLiteral("查询当前档位 cap"), 36);
+    connect(capBtn, &QAbstractButton::clicked, this, [this]() {
+        if (onSendCommand)
+            onSendCommand(QStringLiteral("cap"));
+    });
+    row1->addWidget(capBtn);
+    auto *infoBtn = makeButton(QStringLiteral("info"),
+                               QStringLiteral("读取当前选中协议的 info（支持 TFCP / VOOC / SVOOC）"), 42);
+    connect(infoBtn, &QAbstractButton::clicked, this, [this]() {
+        if (onQuickInfo)
+            onQuickInfo();
+    });
+    row1->addWidget(infoBtn);
+    row1->addStretch(1);
+
+    m_bottomButton = makeButton(QStringLiteral("到底"), QStringLiteral("回到日志底部并恢复自动跟随"), 42);
+    connect(m_bottomButton, &QAbstractButton::clicked, this, [this]() {
+        m_stickToBottom = true;
+        scrollToBottom();
+    });
+    row1->addWidget(m_bottomButton);
+
+    auto *fontDownBtn = makeButton(QStringLiteral("A-"), QStringLiteral("缩小日志字号（或按住 Ctrl 滚轮向下）"), 30);
+    m_fontResetButton = makeButton(QString::number(m_fontPixelSize),
+                                   QStringLiteral("点击恢复默认字号 14px；也可在日志框内 Ctrl + 滚轮 缩放"), 32);
+    auto *fontUpBtn = makeButton(QStringLiteral("A+"), QStringLiteral("放大日志字号（或按住 Ctrl 滚轮向上）"), 30);
+    connect(fontDownBtn, &QAbstractButton::clicked, this, [this]() { applyFontSize(m_fontPixelSize - 1, true); });
+    connect(m_fontResetButton, &QAbstractButton::clicked, this, [this]() { applyFontSize(14, true); });
+    connect(fontUpBtn, &QAbstractButton::clicked, this, [this]() { applyFontSize(m_fontPixelSize + 1, true); });
+    row1->addWidget(fontDownBtn);
+    row1->addWidget(m_fontResetButton);
+    row1->addWidget(fontUpBtn);
+
+    auto *copyBtn = makeButton(QStringLiteral("复制"), QStringLiteral("复制选中文字；未选中则复制当前全部显示内容"), 44);
+    connect(copyBtn, &QAbstractButton::clicked, this, &ChargeConsolePanel::copyText);
+    row1->addWidget(copyBtn);
+    auto *exportBtn = makeButton(QStringLiteral("导出"), QStringLiteral("将当前显示的日志导出为 .log 文件"), 44);
+    connect(exportBtn, &QAbstractButton::clicked, this, &ChargeConsolePanel::exportLog);
+    row1->addWidget(exportBtn);
+    auto *clearBtn = makeButton(QStringLiteral("清空"), QStringLiteral("清空日志显示与计数"), 44);
+    connect(clearBtn, &QAbstractButton::clicked, this, &ChargeConsolePanel::clearAll);
+    row1->addWidget(clearBtn);
+    body()->addLayout(row1);
+
+    // 第二行：关键字过滤 + 搜索定位（左右自适应拉伸，不会挤压）
+    auto *row2 = new QHBoxLayout;
+    row2->setContentsMargins(0, 0, 0, 0);
+    row2->setSpacing(6);
+    row2->addWidget(makeFieldLabel(QStringLiteral("过滤")));
+    m_filterEdit = new QLineEdit(this);
+    m_filterEdit->setObjectName(QStringLiteral("chargeConsoleFilter"));
+    m_filterEdit->setPlaceholderText(QStringLiteral("只显示包含关键字的行"));
+    m_filterEdit->setClearButtonEnabled(true);
+    m_filterEdit->setFixedHeight(28);
+    m_filterEdit->setMinimumWidth(90);
+    row2->addWidget(m_filterEdit, 1);
+
+    row2->addSpacing(4);
+    row2->addWidget(makeFieldLabel(QStringLiteral("搜索")));
+    m_searchEdit = new QLineEdit(this);
+    m_searchEdit->setPlaceholderText(QStringLiteral("查找并跳转"));
+    m_searchEdit->setClearButtonEnabled(true);
+    m_searchEdit->setFixedHeight(28);
+    m_searchEdit->setMinimumWidth(110);
+    m_searchEdit->setMaximumWidth(190);
+    row2->addWidget(m_searchEdit, 0);
+    m_matchLabel = new QLabel(QString(), this);
+    m_matchLabel->setFont(uiFont(10));
+    m_matchLabel->setMinimumWidth(48);
+    m_matchLabel->setAlignment(Qt::AlignCenter);
+    m_mutedLabels.append(m_matchLabel);
+    row2->addWidget(m_matchLabel);
+    auto *prevBtn = makeButton(QStringLiteral("↑"), QStringLiteral("上一个匹配项（Shift+Enter 同上）"), 28);
+    auto *nextBtn = makeButton(QStringLiteral("↓"), QStringLiteral("下一个匹配项（Enter）"), 28);
+    connect(prevBtn, &QAbstractButton::clicked, this, [this]() { findNextMatch(true); });
+    connect(nextBtn, &QAbstractButton::clicked, this, [this]() { findNextMatch(false); });
+    connect(m_searchEdit, &QLineEdit::returnPressed, this, [this]() {
+        findNextMatch(QGuiApplication::keyboardModifiers() & Qt::ShiftModifier);
+    });
+    row2->addWidget(prevBtn);
+    row2->addWidget(nextBtn);
+    body()->addLayout(row2);
+
+    // 第三行：串口助手常用显示开关 + 右侧实时统计
+    auto *row3 = new QHBoxLayout;
+    row3->setContentsMargins(0, 0, 0, 0);
+    row3->setSpacing(10);
+    m_showRxCheck = makeCheck(QStringLiteral("RX"), QStringLiteral("显示接收数据（只影响显示，后台记录保留）"),
+                              settings.boolean(QStringLiteral("chargeConsole/showRx"), true));
+    m_showTxCheck = makeCheck(QStringLiteral("TX"), QStringLiteral("显示本地发送命令（只影响显示）"),
+                              settings.boolean(QStringLiteral("chargeConsole/showTx"), true));
+    m_timestampCheck = makeCheck(QStringLiteral("时间戳"), QStringLiteral("每行前加 HH:mm:ss.zzz 时间戳"),
+                                 settings.boolean(QStringLiteral("chargeConsole/timestamp"), true));
+    m_autoScrollCheck = makeCheck(QStringLiteral("自动滚动"), QStringLiteral("在底部时自动跟随；上翻查看历史时自动暂停"),
+                                  settings.boolean(QStringLiteral("chargeConsole/autoScroll"), true));
+    m_wrapCheck = makeCheck(QStringLiteral("换行"), QStringLiteral("长行自动换行（默认关闭以保持表格对齐）"),
+                            settings.boolean(QStringLiteral("chargeConsole/wrap"), false));
+    m_hexCheck = makeCheck(QStringLiteral("HEX显示"), QStringLiteral("RX 按十六进制字节显示（TX 命令仍显示原文）"),
+                           settings.boolean(QStringLiteral("chargeConsole/hex"), false));
+    m_hexCheck->setObjectName(QStringLiteral("chargeHexCheck"));
+    for (QCheckBox *box : {m_showRxCheck, m_showTxCheck, m_timestampCheck, m_autoScrollCheck, m_wrapCheck, m_hexCheck})
+        row3->addWidget(box);
+    row3->addStretch(1);
+    m_statsLabel = new QLabel(this);
+    m_statsLabel->setFont(uiFont(10));
+    m_mutedLabels.append(m_statsLabel);
+    row3->addWidget(m_statsLabel);
+    body()->addLayout(row3);
+
+    // 大号等宽接收区
+    m_view = new ConsoleLogView(this);
+    m_view->setObjectName(QStringLiteral("chargeLog"));
+    m_view->setReadOnly(true);
+    m_view->setUndoRedoEnabled(false);
+    m_view->setMaximumBlockCount(kMaxEntries);
+    m_view->setLineWrapMode(m_wrapCheck->isChecked() ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
+    m_view->setPlaceholderText(QStringLiteral("连接设备后，设备回显与发送记录将实时显示在这里\nCtrl + 滚轮缩放字号，鼠标上翻可暂停自动滚动"));
+    m_view->onZoomStep = [this](int step) { applyFontSize(m_fontPixelSize + step, true); };
+    body()->addWidget(m_view, 1);
+
+    connect(m_view->verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int value) {
+        if (m_programmaticScroll || m_rebuilding)
+            return;
+        m_stickToBottom = (value >= m_view->verticalScrollBar()->maximum() - 4);
+        updateBottomFollowState();
+    });
+
+    // 底部发送栏：命令 + 历史下拉 + 发送
+    auto *sendRow = new QHBoxLayout;
+    sendRow->setContentsMargins(0, 0, 0, 0);
+    sendRow->setSpacing(8);
+    sendRow->addWidget(makeFieldLabel(QStringLiteral("命令")));
+    m_input = new CommandLineEdit(this);
+    m_input->setPlaceholderText(QStringLiteral("输入命令，Enter 发送（↑/↓ 翻历史，行尾固定 LF \\n）"));
+    m_input->setMaxLength(127);
+    m_input->setFixedHeight(34);
+    connect(m_input, &QLineEdit::returnPressed, this, &ChargeConsolePanel::submitInput);
+    m_input->onHistoryUp = [this]() { recallHistory(-1); };
+    m_input->onHistoryDown = [this]() { recallHistory(1); };
+    sendRow->addWidget(m_input, 1);
+
+    m_historyCombo = new QComboBox(this);
+    m_historyCombo->setFixedHeight(34);
+    m_historyCombo->setMinimumWidth(108);
+    m_historyCombo->setMaximumWidth(140);
+    m_historyCombo->setToolTip(QStringLiteral("最近发送过的命令，选中填入输入框"));
+    connect(m_historyCombo, qOverload<int>(&QComboBox::activated), this, [this](int index) {
+        if (index > 0)
+            m_input->setText(m_historyCombo->itemData(index).toString());
+        QSignalBlocker blocker(m_historyCombo);
+        m_historyCombo->setCurrentIndex(0);
+        m_input->setFocus();
+    });
+    sendRow->addWidget(m_historyCombo);
+
+    auto *sendButton = new PillButton(QStringLiteral("发送"), QString(), this);
+    sendButton->setVariant(PillButton::Variant::Primary);
+    sendButton->setPill(false);
+    sendButton->setTextPixelSize(11);
+    sendButton->setFixedHeight(34);
+    sendButton->setMinimumWidth(80);
+    connect(sendButton, &QAbstractButton::clicked, this, &ChargeConsolePanel::submitInput);
+    sendRow->addWidget(sendButton);
+    body()->addLayout(sendRow);
+
+    // 定时器：50ms 刷新无换行残行；过滤/搜索防抖；1s 刷新字节统计
+    m_partialTimer = new QTimer(this);
+    m_partialTimer->setSingleShot(true);
+    m_partialTimer->setInterval(50);
+    connect(m_partialTimer, &QTimer::timeout, this, &ChargeConsolePanel::flushPartialRx);
+
+    m_filterTimer = new QTimer(this);
+    m_filterTimer->setSingleShot(true);
+    m_filterTimer->setInterval(150);
+    connect(m_filterTimer, &QTimer::timeout, this, [this]() { rebuildView(true); });
+    connect(m_filterEdit, &QLineEdit::textChanged, this, [this]() { m_filterTimer->start(); });
+
+    m_searchTimer = new QTimer(this);
+    m_searchTimer->setSingleShot(true);
+    m_searchTimer->setInterval(120);
+    connect(m_searchTimer, &QTimer::timeout, this, &ChargeConsolePanel::updateSearchHighlights);
+    connect(m_searchEdit, &QLineEdit::textChanged, this, [this]() { m_searchTimer->start(); });
+
+    m_statsTimer = new QTimer(this);
+    m_statsTimer->setInterval(1000);
+    connect(m_statsTimer, &QTimer::timeout, this, [this]() {
+        updateStatsLabel();
+    });
+    m_statsTimer->start();
+
+    // 显示开关持久化
+    auto saveBool = [](const char *key, bool value) { SettingsStore::instance().setBool(QString::fromLatin1(key), value); };
+    connect(m_showRxCheck, &QCheckBox::toggled, this, [this, saveBool](bool v) { saveBool("chargeConsole/showRx", v); rebuildView(true); });
+    connect(m_showTxCheck, &QCheckBox::toggled, this, [this, saveBool](bool v) { saveBool("chargeConsole/showTx", v); rebuildView(true); });
+    connect(m_timestampCheck, &QCheckBox::toggled, this, [this, saveBool](bool v) { saveBool("chargeConsole/timestamp", v); rebuildView(true); });
+    connect(m_wrapCheck, &QCheckBox::toggled, this, [this, saveBool](bool v) { saveBool("chargeConsole/wrap", v); m_view->setLineWrapMode(v ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap); });
+    connect(m_hexCheck, &QCheckBox::toggled, this, [this, saveBool](bool v) { saveBool("chargeConsole/hex", v); rebuildView(true); });
+    connect(m_autoScrollCheck, &QCheckBox::toggled, this, [this, saveBool](bool v) {
+        saveBool("chargeConsole/autoScroll", v);
+        if (v) {
+            m_stickToBottom = true;
+            scrollToBottom();
+        }
+        updateBottomFollowState();
+    });
+
+    const QString savedHistory = settings.string(QStringLiteral("chargeConsole/history"));
+    if (!savedHistory.isEmpty())
+        m_history = savedHistory.split(QLatin1Char('\n'), Qt::SkipEmptyParts).mid(0, kMaxHistory);
+    rebuildHistoryCombo();
+
+    applyFontSize(m_fontPixelSize, false);
+    updateStatsLabel();
+    updateBottomFollowState();
+    refreshTheme();
+    connect(&Theme::instance(), &Theme::changed, this, [this]() { refreshTheme(); });
+}
+
+void ChargeConsolePanel::applyFontSize(int pixelSize, bool persist)
+{
+    m_fontPixelSize = qBound(10, pixelSize, 28);
+    const QFont font = consoleMonoFont(m_fontPixelSize);
+    m_view->setFont(font);
+    m_view->document()->setDefaultFont(font);
+    QTextCursor cursor(m_view->document());
+    cursor.select(QTextCursor::Document);
+    QTextCharFormat fmt;
+    fmt.setFont(font);
+    cursor.mergeCharFormat(fmt);
+    if (m_fontResetButton)
+        m_fontResetButton->setText(QString::number(m_fontPixelSize));
+    if (persist)
+        SettingsStore::instance().setInt(QStringLiteral("chargeConsole/fontSize"), m_fontPixelSize);
+}
+
+void ChargeConsolePanel::scrollToBottom()
+{
+    QScrollBar *bar = m_view->verticalScrollBar();
+    m_programmaticScroll = true;
+    bar->setValue(bar->maximum());
+    m_programmaticScroll = false;
+    updateBottomFollowState();
+}
+
+void ChargeConsolePanel::updateBottomFollowState()
+{
+    if (m_bottomButton) {
+        const bool needJump = m_autoScrollCheck->isChecked() && !m_stickToBottom;
+        m_bottomButton->setEnabled(needJump);
+    }
+}
+
+void ChargeConsolePanel::appendRx(const QString &text)
+{
+    if (text.isEmpty())
+        return;
+    const int bytes = text.toUtf8().size();
+    m_rxBytes += bytes;
+
+    m_rxPartial += text;
+    m_rxPartial.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    m_rxPartial.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+
+    int start = 0;
+    while (true) {
+        const int end = m_rxPartial.indexOf(QLatin1Char('\n'), start);
+        if (end < 0)
+            break;
+        const QString line = m_rxPartial.mid(start, end - start);
+        start = end + 1;
+        if (!line.isEmpty()) {
+            LogEntry e;
+            e.kind = LogEntry::Kind::Rx;
+            e.text = line;
+            e.bytes = line.toUtf8();
+            e.stamp = QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz"));
+            pushEntry(e);
+        }
+    }
+    if (start > 0)
+        m_rxPartial.remove(0, start);
+    if (!m_rxPartial.isEmpty())
+        m_partialTimer->start();
+    updateStatsLabel();
+}
+
+void ChargeConsolePanel::flushPartialRx()
+{
+    m_partialTimer->stop();
+    const QString line = m_rxPartial.trimmed().isEmpty() ? QString() : m_rxPartial;
+    m_rxPartial.clear();
+    if (line.isEmpty())
+        return;
+    LogEntry e;
+    e.kind = LogEntry::Kind::Rx;
+    e.text = line;
+    e.bytes = line.toUtf8();
+    e.stamp = QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz"));
+    pushEntry(e);
+}
+
+void ChargeConsolePanel::appendTx(const QString &line)
+{
+    const QString trimmed = line.trimmed();
+    if (trimmed.isEmpty())
+        return;
+    flushPartialRx();
+    const int bytes = trimmed.toUtf8().size() + 1;
+    m_txBytes += bytes;
+    LogEntry e;
+    e.kind = LogEntry::Kind::Tx;
+    e.text = trimmed;
+    e.bytes = trimmed.toUtf8();
+    e.stamp = QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz"));
+    pushEntry(e);
+    updateStatsLabel();
+}
+
+void ChargeConsolePanel::appendLocal(const QString &text)
+{
+    if (text.isEmpty())
+        return;
+    flushPartialRx();
+    QString normalized = text;
+    normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    normalized.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    const QStringList lines = normalized.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (const QString &line : lines) {
+        if (line.isEmpty())
+            continue;
+        LogEntry e;
+        e.kind = LogEntry::Kind::Sys;
+        e.text = line;
+        e.bytes = line.toUtf8();
+        e.stamp = QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz"));
+        pushEntry(e);
+    }
+}
+
+void ChargeConsolePanel::setPlaceholder(const QString &text)
+{
+    m_view->setPlaceholderText(text);
+}
+
+void ChargeConsolePanel::pushEntry(const LogEntry &entry)
+{
+    if (m_entries.size() >= kMaxEntries)
+        m_entries.pop_front();
+    m_entries.push_back(entry);
+    if (!passesFilter(entry))
+        return;
+
+    m_programmaticScroll = true;
+    appendEntryToView(entry);
+    if (m_autoScrollCheck->isChecked() && m_stickToBottom)
+        scrollToBottom();
+    m_programmaticScroll = false;
+    updateBottomFollowState();
+}
+
+bool ChargeConsolePanel::passesFilter(const LogEntry &entry) const
+{
+    if (entry.kind == LogEntry::Kind::Rx && !m_showRxCheck->isChecked())
+        return false;
+    if (entry.kind == LogEntry::Kind::Tx && !m_showTxCheck->isChecked())
+        return false;
+    const QString keyword = m_filterEdit->text().trimmed();
+    if (keyword.isEmpty())
+        return true;
+    if (entry.text.contains(keyword, Qt::CaseInsensitive))
+        return true;
+    return m_hexCheck->isChecked()
+           && QString::fromLatin1(entry.bytes.toHex()).contains(keyword, Qt::CaseInsensitive);
+}
+
+QString ChargeConsolePanel::renderLine(const LogEntry &entry) const
+{
+    QString line;
+    if (m_timestampCheck->isChecked())
+        line = QStringLiteral("[%1] ").arg(entry.stamp);
+    if (entry.kind == LogEntry::Kind::Rx && m_hexCheck->isChecked())
+        line += QString::fromLatin1(entry.bytes.toHex(' ')).toUpper();
+    else if (entry.kind == LogEntry::Kind::Tx)
+        line += QStringLiteral("> ") + entry.text;
+    else
+        line += entry.text;
+    return line;
+}
+
+QColor ChargeConsolePanel::colorForEntry(const LogEntry &entry) const
+{
+    const Palette &palette = Theme::instance().palette();
+    if (entry.kind == LogEntry::Kind::Tx)
+        return palette.accent;
+    if (entry.kind == LogEntry::Kind::Rx)
+        return palette.text;
+    if (entry.text.contains(QStringLiteral("[错误]")) || entry.text.contains(QStringLiteral("失败")))
+        return palette.danger;
+    if (entry.text.contains(QStringLiteral("[未连接]")) || entry.text.contains(QStringLiteral("[提示]")))
+        return palette.warning;
+    return palette.textMuted;
+}
+
+void ChargeConsolePanel::appendEntryToView(const LogEntry &entry)
+{
+    QTextCursor cursor(m_view->document());
+    cursor.movePosition(QTextCursor::End);
+    if (!m_view->document()->isEmpty())
+        cursor.insertBlock();
+    QTextCharFormat fmt;
+    fmt.setFont(consoleMonoFont(m_fontPixelSize));
+    fmt.setForeground(colorForEntry(entry));
+    cursor.insertText(renderLine(entry), fmt);
+}
+
+void ChargeConsolePanel::rebuildView(bool keepScrollPosition)
+{
+    m_rebuilding = true;
+    m_programmaticScroll = true;
+    QScrollBar *bar = m_view->verticalScrollBar();
+    const int previous = bar->value();
+    m_view->clear();
+    for (const LogEntry &entry : std::as_const(m_entries)) {
+        if (passesFilter(entry))
+            appendEntryToView(entry);
+    }
+    updateSearchHighlights();
+    if (m_autoScrollCheck->isChecked() && m_stickToBottom) {
+        bar->setValue(bar->maximum());
+        QTimer::singleShot(0, this, [this]() {
+            if (m_autoScrollCheck->isChecked() && m_stickToBottom)
+                scrollToBottom();
+        });
+    } else if (keepScrollPosition) {
+        bar->setValue(qMin(previous, bar->maximum()));
+    }
+    m_rebuilding = false;
+    m_programmaticScroll = false;
+    updateBottomFollowState();
+}
+
+void ChargeConsolePanel::updateSearchHighlights()
+{
+    const QString needle = m_searchEdit->text();
+    QList<QTextEdit::ExtraSelection> extras;
+    if (needle.isEmpty()) {
+        m_view->setExtraSelections(extras);
+        m_matchLabel->setText(QString());
+        return;
+    }
+
+    const QColor highlight = Theme::withAlpha(Theme::instance().palette().accent, 0.22);
+    int position = 0;
+    int count = 0;
+    while (position < m_view->document()->characterCount()) {
+        const QTextCursor found = m_view->document()->find(needle, position);
+        if (found.isNull())
+            break;
+        QTextEdit::ExtraSelection extra;
+        extra.cursor = found;
+        extra.format.setBackground(highlight);
+        extras.append(extra);
+        position = found.position();
+        ++count;
+        if (count >= 2000)
+            break;
+    }
+    m_view->setExtraSelections(extras);
+    m_matchLabel->setText(count >= 2000 ? QStringLiteral("2000+") : QStringLiteral("%1 处").arg(count));
+}
+
+void ChargeConsolePanel::findNextMatch(bool backward)
+{
+    const QString needle = m_searchEdit->text();
+    if (needle.isEmpty())
+        return;
+    m_searchTimer->stop();
+    updateSearchHighlights();
+    const QTextDocument::FindFlags flags = backward ? QTextDocument::FindBackward : QTextDocument::FindFlags();
+    if (m_view->find(needle, flags))
+        return;
+    QTextCursor cursor = m_view->textCursor();
+    cursor.movePosition(backward ? QTextCursor::End : QTextCursor::Start);
+    m_view->setTextCursor(cursor);
+    m_view->find(needle, flags);
+}
+
+void ChargeConsolePanel::copyText()
+{
+    const QTextCursor cursor = m_view->textCursor();
+    const QString text = cursor.hasSelection() ? cursor.selectedText() : m_view->toPlainText();
+    QGuiApplication::clipboard()->setText(text);
+}
+
+void ChargeConsolePanel::exportLog()
+{
+    const QString defaultPath =
+        QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
+        + QStringLiteral("/charge_console_%1.log")
+              .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss")));
+    const QString path = QFileDialog::getSaveFileName(
+        this, QStringLiteral("导出控制台日志"), defaultPath,
+        QStringLiteral("日志文件 (*.log *.txt);;所有文件 (*)"));
+    if (path.isEmpty())
+        return;
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        QMessageBox::warning(this, QStringLiteral("导出失败"), file.errorString());
+        return;
+    }
+    QTextStream stream(&file);
+    stream << m_view->toPlainText();
+    file.close();
+    appendLocal(QStringLiteral("[日志] 已导出到 %1\n").arg(QDir::toNativeSeparators(path)));
+}
+
+void ChargeConsolePanel::clearAll()
+{
+    m_entries.clear();
+    m_rxPartial.clear();
+    m_partialTimer->stop();
+    m_rxBytes = 0;
+    m_txBytes = 0;
+    m_stickToBottom = true;
+    rebuildView(false);
+    updateStatsLabel();
+}
+
+void ChargeConsolePanel::submitInput()
+{
+    const QString command = m_input->text().trimmed();
+    if (command.isEmpty())
+        return;
+    pushHistory(command);
+    m_historyIndex = -1;
+    m_historyDraft.clear();
+    flushPartialRx();
+    if (onSendCommand && onSendCommand(command))
+        m_input->clear();
+    m_input->setFocus();
+}
+
+void ChargeConsolePanel::pushHistory(const QString &command)
+{
+    m_history.removeAll(command);
+    m_history.prepend(command);
+    while (m_history.size() > kMaxHistory)
+        m_history.removeLast();
+    rebuildHistoryCombo();
+    persistHistory();
+}
+
+void ChargeConsolePanel::rebuildHistoryCombo()
+{
+    QSignalBlocker blocker(m_historyCombo);
+    m_historyCombo->clear();
+    m_historyCombo->addItem(QStringLiteral("历史命令"), QString());
+    for (int i = 0; i < qMin(30, m_history.size()); ++i)
+        m_historyCombo->addItem(m_history.at(i), m_history.at(i));
+    m_historyCombo->setCurrentIndex(0);
+}
+
+void ChargeConsolePanel::persistHistory()
+{
+    SettingsStore::instance().setString(QStringLiteral("chargeConsole/history"),
+                                        m_history.join(QLatin1Char('\n')));
+}
+
+void ChargeConsolePanel::recallHistory(int step)
+{
+    if (m_history.isEmpty())
+        return;
+    if (m_historyIndex < 0) {
+        if (step >= 0)
+            return;
+        m_historyDraft = m_input->text();
+        m_historyIndex = 0;
+    } else {
+        m_historyIndex += step;
+    }
+    if (m_historyIndex < 0) {
+        m_historyIndex = -1;
+        m_input->setText(m_historyDraft);
+    } else if (m_historyIndex >= m_history.size()) {
+        m_historyIndex = m_history.size() - 1;
+    } else {
+        m_input->setText(m_history.at(m_historyIndex));
+    }
+    m_input->setCursorPosition(m_input->text().size());
+}
+
+void ChargeConsolePanel::updateStatsLabel()
+{
+    if (!m_statsLabel)
+        return;
+    m_statsLabel->setText(QStringLiteral("RX %1 · TX %2")
+                              .arg(consoleByteText(m_rxBytes), consoleByteText(m_txBytes)));
+    m_statsLabel->setToolTip(QStringLiteral("本次清空以来累计：接收 %1，发送 %2")
+                                 .arg(consoleByteText(m_rxBytes), consoleByteText(m_txBytes)));
+}
+
+void ChargeConsolePanel::refreshTheme()
+{
+    const Palette &palette = Theme::instance().palette();
+    auto setLabelColor = [](QLabel *label, const QColor &color) {
+        QPalette p = label->palette();
+        p.setColor(QPalette::WindowText, color);
+        label->setPalette(p);
+    };
+    setLabelColor(m_titleLabel, palette.text);
+    for (QLabel *label : std::as_const(m_mutedLabels))
+        setLabelColor(label, palette.textMuted);
+
+    const QColor placeholderColor = Theme::blend(palette.textMuted, palette.text, 0.18);
+    for (QWidget *widget : {static_cast<QWidget *>(m_view), static_cast<QWidget *>(m_filterEdit),
+                            static_cast<QWidget *>(m_searchEdit), static_cast<QWidget *>(m_input)}) {
+        QPalette p = widget->palette();
+        p.setColor(QPalette::PlaceholderText, placeholderColor);
+        widget->setPalette(p);
+    }
+    rebuildView(true);
+}
+
 ChargeProtocolPage::ChargeProtocolPage(QWidget *parent)
     : QWidget(parent)
 {
@@ -461,27 +1325,48 @@ void ChargeProtocolPage::build()
     const Metrics &metrics = Theme::instance().metrics();
 
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(metrics.pagePadding, 16, metrics.pagePadding, 22);
-    root->setSpacing(14);
+    root->setContentsMargins(metrics.pagePadding, 14, metrics.pagePadding, 20);
+    root->setSpacing(12);
 
     root->addWidget(buildConnectionBar(this));
 
-    auto *body = new QHBoxLayout;
-    body->setContentsMargins(0, 0, 0, 0);
-    body->setSpacing(14);
-    body->addWidget(buildNavigation(this));
+    auto *switchRow = new QHBoxLayout;
+    switchRow->setContentsMargins(0, 0, 0, 0);
+    m_viewSwitch = new SegmentSwitcher({QStringLiteral("协议调试"), QStringLiteral("电压波形")},
+                                       {QStringLiteral("sliders"), QStringLiteral("activity")}, 112, this);
+    m_viewSwitch->setCurrentIndex(0);
+    m_viewSwitch->onActivated = [this](int index) { selectView(index); };
+    switchRow->addWidget(m_viewSwitch);
+    switchRow->addStretch(1);
+    m_leftPaneToggleButton = new PillButton(QStringLiteral("收起参数栏"), QString(), this);
+    m_leftPaneToggleButton->setVariant(PillButton::Variant::Outline);
+    m_leftPaneToggleButton->setPill(false);
+    m_leftPaneToggleButton->setTextPixelSize(11);
+    m_leftPaneToggleButton->setFixedHeight(28);
+    m_leftPaneToggleButton->setMinimumWidth(104);
+    m_leftPaneToggleButton->setToolTip(QStringLiteral("收起左侧参数栏，让右侧日志控制台占满整页宽度"));
+    connect(m_leftPaneToggleButton, &QAbstractButton::clicked, this, [this]() {
+        if (!m_controlScroll)
+            return;
+        const bool showLeft = !m_controlScroll->isVisible();
+        m_controlScroll->setVisible(showLeft);
+        m_leftPaneToggleButton->setText(showLeft ? QStringLiteral("收起参数栏")
+                                                 : QStringLiteral("展开参数栏"));
+        m_leftPaneToggleButton->setToolTip(
+            showLeft ? QStringLiteral("收起左侧参数栏，让右侧日志控制台占满整页宽度")
+                     : QStringLiteral("展开左侧参数栏"));
+    });
+    switchRow->addWidget(m_leftPaneToggleButton, 0, Qt::AlignVCenter);
+    root->addLayout(switchRow);
 
-    m_stack = new QStackedWidget(this);
-    m_stack->setObjectName(QStringLiteral("chargeStack"));
-    m_stack->addWidget(buildProtocolTab());
-    m_stack->addWidget(buildParameterTab());
-    m_stack->addWidget(buildCustomTab());
-    m_stack->addWidget(buildWaveTab());
-    m_stack->addWidget(buildLogTab());
-    body->addWidget(m_stack, 1);
-    root->addLayout(body, 1);
+    m_viewStack = new QStackedWidget(this);
+    m_viewStack->setObjectName(QStringLiteral("chargeStack"));
+    m_viewStack->addWidget(buildProtocolWorkbench());
+    m_viewStack->addWidget(buildWaveView());
+    root->addWidget(m_viewStack, 1);
 
-    selectTab(int(Tab::Protocol));
+    selectView(int(View::Protocol));
+    selectProtocol(QStringLiteral("tfcp"), false);
     updateModeUi();
     refreshSerialPorts();
 }
@@ -604,436 +1489,543 @@ QWidget *ChargeProtocolPage::buildConnectionBar(QWidget *parent)
     return card;
 }
 
-QWidget *ChargeProtocolPage::buildNavigation(QWidget *parent)
+void ChargeProtocolPage::selectView(int index)
 {
-    auto *card = new GlassCard(parent);
-    card->setRadius(20);
-    card->setFixedWidth(184);
-    card->setContentMargins(QMargins(12, 14, 12, 14));
-    card->setSpacing(6);
-
-    QLabel *section = makeLabel(QStringLiteral("功能"), 10, QFont::DemiBold, Role::Faint, card);
-    QFont sectionFont = section->font();
-    sectionFont.setLetterSpacing(QFont::AbsoluteSpacing, 0.9);
-    section->setFont(sectionFont);
-    section->setContentsMargins(12, 0, 0, 4);
-    card->body()->addWidget(section);
-
-    const struct
-    {
-        const char *title;
-        const char *icon;
-        Tab tab;
-    } entries[] = {
-        {"协议测试", "zap", Tab::Protocol},
-        {"参数调节", "sliders", Tab::Parameters},
-        {"自定义命令", "terminal", Tab::Custom},
-        {"电压波形", "activity", Tab::Wave},
-        {"运行日志", "file-text", Tab::Log},
-    };
-    for (const auto &entry : entries) {
-        const int index = int(entry.tab);
-        auto *item = new SidebarItem(QStringLiteral("charge-page-%1").arg(index),
-                                     QString::fromLatin1(entry.icon),
-                                     QString::fromUtf8(entry.title), card);
-        connect(item, &QAbstractButton::clicked, this, [this, index]() { selectTab(index); });
-        card->body()->addWidget(item);
-        m_pageNav.append(item);
-    }
-    card->body()->addStretch(1);
-
-    auto *foot = new QFrame(card);
-    foot->setObjectName(QStringLiteral("chargeHairline"));
-    foot->setFixedHeight(1);
-    card->body()->addWidget(foot);
-
-    QLabel *hint = makeLabel(QStringLiteral("连接方式与串口在顶部连接栏切换。"), 10, QFont::Normal,
-                             Role::Faint, card);
-    hint->setWordWrap(true);
-    hint->setContentsMargins(4, 2, 4, 2);
-    card->body()->addWidget(hint);
-
-    return card;
+    if (m_viewSwitch)
+        m_viewSwitch->setCurrentIndex(index);
+    if (m_viewStack)
+        m_viewStack->setCurrentIndex(index);
+    if (m_leftPaneToggleButton)
+        m_leftPaneToggleButton->setVisible(index == int(View::Protocol));
 }
 
-QWidget *ChargeProtocolPage::buildProtocolTab()
+QWidget *ChargeProtocolPage::buildProtocolWorkbench()
 {
     auto *page = new QWidget(this);
-    auto *layout = new QHBoxLayout(page);
+    auto *layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(14);
+    layout->setSpacing(0);
 
-    layout->addWidget(buildProtocolListCard(page), 1);
-    QWidget *preview = buildPreviewCard(page, &m_protocolPreview,
-                                        QStringLiteral("chargeProtocolPreview"));
-    preview->setFixedWidth(288);
-    layout->addWidget(preview);
+    m_workbenchSplitter = new QSplitter(Qt::Horizontal, page);
+    m_workbenchSplitter->setObjectName(QStringLiteral("chargeWorkbenchSplitter"));
+    m_workbenchSplitter->setChildrenCollapsible(false);
+    m_workbenchSplitter->setHandleWidth(8);
+
+    auto *scroll = new QScrollArea(m_workbenchSplitter);
+    m_controlScroll = scroll;
+    scroll->setObjectName(QStringLiteral("chargeControlScroll"));
+    scroll->setMinimumWidth(500);
+    scroll->setMaximumWidth(760);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    scroll->viewport()->setAutoFillBackground(false);
+
+    auto *content = new QWidget(scroll);
+    content->setObjectName(QStringLiteral("chargeScrollContent"));
+    auto *column = new QVBoxLayout(content);
+    column->setContentsMargins(0, 0, 4, 0);
+    column->setSpacing(12);
+    column->addWidget(buildQuickCard(content));
+    column->addWidget(buildProtocolLaunchCard(content));
+    column->addWidget(buildParameterCard(content));
+    column->addWidget(buildTfcpCard(content));
+    column->addWidget(buildVsCard(content));
+    column->addStretch(1);
+    scroll->setWidget(content);
+
+    m_console = new ChargeConsolePanel(m_workbenchSplitter);
+    m_console->onSendCommand = [this](const QString &line) { return sendCommandLine(line); };
+    m_console->onQuickInfo = [this]() { sendQuickInfo(); };
+
+    m_workbenchSplitter->addWidget(scroll);
+    m_workbenchSplitter->addWidget(m_console);
+    m_workbenchSplitter->setStretchFactor(0, 0);
+    m_workbenchSplitter->setStretchFactor(1, 1);
+    m_workbenchSplitter->setSizes({540, 1200});
+
+    SettingsStore &settings = SettingsStore::instance();
+    const QByteArray savedState = settings.bytes(QStringLiteral("chargeConsole/splitterState"));
+    if (!savedState.isEmpty())
+        m_workbenchSplitter->restoreState(savedState);
+    auto *saveSplitterTimer = new QTimer(this);
+    saveSplitterTimer->setSingleShot(true);
+    saveSplitterTimer->setInterval(400);
+    connect(saveSplitterTimer, &QTimer::timeout, this, [this]() {
+        if (m_workbenchSplitter)
+            SettingsStore::instance().setBytes(QStringLiteral("chargeConsole/splitterState"),
+                                               m_workbenchSplitter->saveState());
+    });
+    connect(m_workbenchSplitter, &QSplitter::splitterMoved, this, [saveSplitterTimer]() {
+        saveSplitterTimer->start();
+    });
+
+    layout->addWidget(m_workbenchSplitter);
     return page;
 }
 
-QWidget *ChargeProtocolPage::buildProtocolListCard(QWidget *parent)
+QWidget *ChargeProtocolPage::buildQuickCard(QWidget *parent)
 {
     auto *card = new GlassCard(parent);
-    card->setRadius(20);
-    card->setContentMargins(QMargins(22, 16, 22, 18));
-    card->setSpacing(14);
-
-    auto *header = new QHBoxLayout;
-    header->setContentsMargins(0, 0, 0, 0);
-    header->setSpacing(8);
-    header->addWidget(makeLabel(QStringLiteral("协议测试"), 16, QFont::Bold, Role::Text, card));
-    header->addStretch(1);
-    header->addWidget(makeLabel(QStringLiteral("点击卡片发送命令"), 11, QFont::Normal, Role::Faint,
-                                 card));
-    card->body()->addLayout(header);
-
-    auto createTile = [this, card](const QString &title, const QString &subtitle,
-                                   const QString &icon, const QString &command,
-                                   bool highlighted) -> ActionTile * {
-        auto *tile = new ActionTile(title, subtitle, icon, highlighted, card);
-        tile->setToolTip(QStringLiteral("%1\n发送命令：%2").arg(subtitle, command));
-        connect(tile, &QAbstractButton::clicked, this, [this, command]() { sendCommandLine(command); });
-        return tile;
-    };
-
-    auto createGrid = []() {
-        auto *grid = new QGridLayout;
-        grid->setContentsMargins(0, 0, 0, 0);
-        grid->setHorizontalSpacing(10);
-        grid->setVerticalSpacing(10);
-        for (int c = 0; c < 12; ++c)
-            grid->setColumnStretch(c, 1);
-        return grid;
-    };
-
-    auto addSection = [this, card](const QString &title, QLayout *gridLayout) {
-        auto *section = new QVBoxLayout;
-        section->setContentsMargins(0, 0, 0, 0);
-        section->setSpacing(8);
-        section->addWidget(makeLabel(title, 11, QFont::DemiBold, Role::Faint, card));
-        section->addLayout(gridLayout);
-        card->body()->addLayout(section);
-    };
-
-    auto *commonGrid = createGrid();
-    commonGrid->addWidget(createTile(QStringLiteral("扫描全部协议"),
-                                     QStringLiteral("自动探测并汇总"), QStringLiteral("zap"),
-                                     QStringLiteral("scan"), true),
-                          0, 0, 1, 3);
-    commonGrid->addWidget(createTile(QStringLiteral("读取能力"),
-                                     QStringLiteral("cap · 查询档位"),
-                                     QStringLiteral("layers"), QStringLiteral("cap"), false),
-                          0, 3, 1, 3);
-    commonGrid->addWidget(createTile(QStringLiteral("停止探测"),
-                                     QStringLiteral("stop · 中止测试"),
-                                     QStringLiteral("stop"), QStringLiteral("stop"), false),
-                          0, 6, 1, 3);
-    commonGrid->addWidget(createTile(QStringLiteral("命令帮助"),
-                                     QStringLiteral("help · 查看命令"),
-                                     QStringLiteral("terminal"), QStringLiteral("help"), false),
-                          0, 9, 1, 3);
-    addSection(QStringLiteral("常用操作"), commonGrid);
-
-    auto *protocolGrid = createGrid();
-    protocolGrid->addWidget(createTile(QStringLiteral("PD"), QStringLiteral("USB PD 快充"),
-                                       QString(), QStringLiteral("pd"), false),
-                            0, 0, 1, 3);
-    protocolGrid->addWidget(createTile(QStringLiteral("UFCS"), QStringLiteral("融合快充规范"),
-                                       QString(), QStringLiteral("ufcs"), false),
-                            0, 3, 1, 3);
-    protocolGrid->addWidget(createTile(QStringLiteral("QC"), QStringLiteral("Quick Charge"),
-                                       QString(), QStringLiteral("qc"), false),
-                            0, 6, 1, 3);
-    protocolGrid->addWidget(createTile(QStringLiteral("AFC"), QStringLiteral("三星自适应快充"),
-                                       QString(), QStringLiteral("afc"), false),
-                            0, 9, 1, 3);
-    protocolGrid->addWidget(createTile(QStringLiteral("FCP"), QStringLiteral("华为快充"),
-                                       QString(), QStringLiteral("fcp"), false),
-                            1, 0, 1, 4);
-    protocolGrid->addWidget(createTile(QStringLiteral("SCP"), QStringLiteral("华为超级快充"),
-                                       QString(), QStringLiteral("scp"), false),
-                            1, 4, 1, 4);
-    protocolGrid->addWidget(createTile(QStringLiteral("SFCP"), QStringLiteral("超级快充协议"),
-                                       QString(), QStringLiteral("sfcp"), false),
-                            1, 8, 1, 4);
-    addSection(QStringLiteral("快充协议"), protocolGrid);
-
-    auto *portGrid = createGrid();
-    portGrid->addWidget(createTile(QStringLiteral("DCP"), QStringLiteral("BC1.2 专用充电端口"),
-                                   QStringLiteral("plug"), QStringLiteral("dcp"), false),
-                        0, 0, 1, 6);
-    portGrid->addWidget(createTile(QStringLiteral("Apple"), QStringLiteral("Apple 2.4A 识别"),
-                                   QStringLiteral("plug"), QStringLiteral("apple"), false),
-                        0, 6, 1, 6);
-    addSection(QStringLiteral("端口识别"), portGrid);
-
-    card->body()->addStretch(1);
-
-    auto *hairline = new QFrame(card);
-    hairline->setObjectName(QStringLiteral("chargeHairline"));
-    hairline->setFixedHeight(1);
-    card->body()->addWidget(hairline);
-
-    auto *hint = makeLabel(QStringLiteral("命令通过当前连接通道发送，设备回显可在右侧“最近输出”与“运行日志”中查看。"),
-                           11, QFont::Normal, Role::Faint, card);
-    hint->setWordWrap(true);
-    m_transportHintLabel = hint;
-    card->body()->addWidget(hint);
-
-    return card;
-}
-
-QWidget *ChargeProtocolPage::buildPreviewCard(QWidget *parent, QPlainTextEdit **preview,
-                                               const QString &objectName)
-{
-    auto *card = new GlassCard(parent);
-    card->setRadius(20);
-    card->setContentMargins(QMargins(18, 14, 18, 16));
+    card->setRadius(18);
+    card->setContentMargins(QMargins(18, 13, 18, 14));
     card->setSpacing(10);
 
     auto *header = new QHBoxLayout;
     header->setContentsMargins(0, 0, 0, 0);
-    header->setSpacing(8);
-    header->addWidget(makeLabel(QStringLiteral("最近输出"), 14, QFont::DemiBold, Role::Text, card));
+    header->setSpacing(10);
+    header->addWidget(makeLabel(QStringLiteral("常用操作"), 14, QFont::Bold, Role::Text, card));
     header->addStretch(1);
-    auto *viewLogButton = new PillButton(QStringLiteral("查看日志"), QString(), card);
-    viewLogButton->setVariant(PillButton::Variant::Ghost);
-    viewLogButton->setPill(false);
-    viewLogButton->setTextPixelSize(11);
-    viewLogButton->setFixedHeight(28);
-    connect(viewLogButton, &QAbstractButton::clicked, this, [this]() { selectTab(int(Tab::Log)); });
-    header->addWidget(viewLogButton);
+    m_activeProtoLabel = makeLabel(QStringLiteral("当前选中：TFCP"), 11, QFont::DemiBold, Role::Accent, card);
+    header->addWidget(m_activeProtoLabel);
     card->body()->addLayout(header);
 
-    auto *edit = new QPlainTextEdit(card);
-    edit->setObjectName(objectName);
-    edit->setReadOnly(true);
-    edit->setMaximumBlockCount(80);
-    edit->setFont(uiFont(11));
-    edit->setLineWrapMode(QPlainTextEdit::NoWrap);
-    edit->setPlaceholderText(QStringLiteral("发送命令后显示设备回显"));
-    edit->setMinimumHeight(120);
-    card->body()->addWidget(edit, 1);
-    *preview = edit;
+    auto makeAction = [card, this](const QString &text, const QString &icon, const QString &cmd, PillButton::Variant variant) {
+        auto *btn = new PillButton(text, icon, card);
+        btn->setVariant(variant);
+        btn->setPill(false);
+        btn->setTextPixelSize(11);
+        btn->setIconSize(13);
+        btn->setFixedHeight(34);
+        connect(btn, &QAbstractButton::clicked, this, [this, cmd]() { sendCommandLine(cmd); });
+        return btn;
+    };
+    auto *row = new QHBoxLayout;
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(8);
+    row->addWidget(makeAction(QStringLiteral("扫描 scan"), QStringLiteral("zap"), QStringLiteral("scan"), PillButton::Variant::Primary), 1);
+    row->addWidget(makeAction(QStringLiteral("档位 cap"), QStringLiteral("layers"), QStringLiteral("cap"), PillButton::Variant::Outline), 1);
+    row->addWidget(makeAction(QStringLiteral("停止 stop"), QStringLiteral("stop"), QStringLiteral("stop"), PillButton::Variant::Outline), 1);
+    row->addWidget(makeAction(QStringLiteral("帮助 help"), QStringLiteral("terminal"), QStringLiteral("help"), PillButton::Variant::Outline), 1);
+    card->body()->addLayout(row);
     return card;
 }
 
-QWidget *ChargeProtocolPage::buildParameterTab()
+QWidget *ChargeProtocolPage::buildProtocolLaunchCard(QWidget *parent)
 {
-    auto *page = new QWidget(this);
-    auto *layout = new QHBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(14);
-
-    auto *card = new GlassCard(page);
-    card->setRadius(20);
-    card->setContentMargins(QMargins(22, 18, 22, 18));
-    card->setSpacing(14);
+    auto *card = new GlassCard(parent);
+    card->setRadius(18);
+    card->setContentMargins(QMargins(18, 13, 18, 14));
+    card->setSpacing(10);
 
     auto *header = new QHBoxLayout;
     header->setContentsMargins(0, 0, 0, 0);
-    header->setSpacing(8);
-    header->addWidget(makeLabel(QStringLiteral("参数调节"), 16, QFont::Bold, Role::Text, card));
-    QLabel *chip = makeLabel(QStringLiteral("fix / adj"), 10, QFont::DemiBold, Role::Faint, card);
-    chip->setObjectName(QStringLiteral("chargeChip"));
-    chip->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
-    header->addWidget(chip);
+    header->addWidget(makeLabel(QStringLiteral("协议启动"), 14, QFont::Bold, Role::Text, card));
     header->addStretch(1);
+    header->addWidget(makeLabel(QStringLiteral("点击发送启动命令并联动下方参数"), 10, QFont::Normal, Role::Faint, card));
     card->body()->addLayout(header);
 
-    QLabel *desc = makeLabel(QStringLiteral("直接发送档位或电压调节命令，无需手动输入完整参数。"), 11,
-                             QFont::Normal, Role::Muted, card);
-    desc->setWordWrap(true);
-    card->body()->addWidget(desc);
-    card->body()->addStretch(1);
+    const struct {
+        const char *proto;
+        const char *title;
+        const char *subtitle;
+        bool isNew;
+    } entries[] = {
+        {"pd", "PD", "USB PD 快充", false},
+        {"ufcs", "UFCS", "融合快充", false},
+        {"qc", "QC", "Quick Charge", false},
+        {"afc", "AFC", "三星自适应", false},
+        {"fcp", "FCP", "华为快充", false},
+        {"scp", "SCP", "华为超级快充", false},
+        {"sfcp", "SFCP", "超级快充协议", false},
+        {"tfcp", "TFCP", "vset 精确设压", true},
+        {"vooc", "VOOC", "步进调压 4–5.5V", true},
+        {"svooc", "SVOOC", "13 段握手诱骗", true},
+        {"dcp", "DCP", "BC1.2 端口识别", false},
+        {"apple", "Apple", "Apple 2.4A", false},
+    };
+    constexpr int kEntryCount = int(sizeof(entries) / sizeof(entries[0]));
+
+    auto addTileTo = [this, card, &entries](QGridLayout *grid, int index, int row, int col) {
+        const QString proto = QString::fromLatin1(entries[index].proto);
+        auto *tile = new ActionTile(QString::fromUtf8(entries[index].title),
+                                    QString::fromUtf8(entries[index].subtitle), QString(),
+                                    entries[index].isNew, card);
+        tile->setMinimumHeight(54);
+        tile->setMinimumWidth(80);
+        tile->setToolTip(QStringLiteral("%1\n发送命令：%2")
+                             .arg(QString::fromUtf8(entries[index].subtitle), proto));
+        connect(tile, &QAbstractButton::clicked, this, [this, proto]() { selectProtocol(proto, true); });
+        grid->addWidget(tile, row, col);
+        m_protoTiles.insert(proto, tile);
+    };
+    auto makeFourColGrid = [card]() {
+        auto *g = new QGridLayout;
+        g->setContentsMargins(0, 0, 0, 0);
+        g->setHorizontalSpacing(8);
+        g->setVerticalSpacing(6);
+        for (int c = 0; c < 4; ++c)
+            g->setColumnStretch(c, 1);
+        card->body()->addLayout(g);
+        return g;
+    };
+
+    QGridLayout *fastGrid = makeFourColGrid();
+    for (int i = 0; i < 10; ++i)
+        addTileTo(fastGrid, i, i / 4, i % 4);
+
+    card->body()->addWidget(makeLabel(QStringLiteral("端口识别（DCP / Apple 仅识别供电端口，不支持调压）"),
+                                      10, QFont::DemiBold, Role::Muted, card));
+    QGridLayout *portGrid = makeFourColGrid();
+    for (int i = 10; i < kEntryCount; ++i)
+        addTileTo(portGrid, i, 0, i - 10);
+    return card;
+}
+
+QWidget *ChargeProtocolPage::buildParameterCard(QWidget *parent)
+{
+    auto *card = new GlassCard(parent);
+    card->setRadius(18);
+    card->setContentMargins(QMargins(14, 12, 14, 13));
+    card->setSpacing(10);
+
+    card->body()->addWidget(makeLabel(QStringLiteral("通用档位与步进调压"), 14, QFont::Bold, Role::Text, card));
+
+    auto *paramRow = new QHBoxLayout;
+    paramRow->setContentsMargins(0, 0, 0, 0);
+    paramRow->setSpacing(10);
 
     auto *fixBlock = new QFrame(card);
     fixBlock->setObjectName(QStringLiteral("chargeSettingBlock"));
-    auto *fixLayout = new QVBoxLayout(fixBlock);
-    fixLayout->setContentsMargins(16, 13, 16, 14);
-    fixLayout->setSpacing(10);
-
-    auto *fixHead = new QHBoxLayout;
-    fixHead->setContentsMargins(0, 0, 0, 0);
-    fixHead->setSpacing(8);
-    fixHead->addWidget(makeLabel(QStringLiteral("固定档位"), 13, QFont::DemiBold, Role::Text,
-                                 fixBlock));
-    QLabel *fixChip = makeLabel(QStringLiteral("fix"), 10, QFont::DemiBold, Role::Faint, fixBlock);
-    fixChip->setObjectName(QStringLiteral("chargeChip"));
-    fixChip->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
-    fixHead->addWidget(fixChip);
-    fixHead->addStretch(1);
-    fixHead->addWidget(makeLabel(QStringLiteral("直接指定 0–13 档"), 11, QFont::Normal, Role::Muted,
-                                 fixBlock));
-    fixLayout->addLayout(fixHead);
-
-    auto *fixRow = new QHBoxLayout;
-    fixRow->setContentsMargins(0, 0, 0, 0);
-    fixRow->setSpacing(8);
-    fixRow->addWidget(makeLabel(QStringLiteral("档位"), 11, QFont::Normal, Role::Muted, fixBlock),
-                      0, Qt::AlignVCenter);
+    auto *fixRow = new QHBoxLayout(fixBlock);
+    fixRow->setContentsMargins(8, 7, 8, 7);
+    fixRow->setSpacing(5);
+    fixRow->addWidget(makeLabel(QStringLiteral("档位 fix"), 11, QFont::DemiBold, Role::Text, fixBlock));
     m_fixIndex = new QSpinBox(fixBlock);
     m_fixIndex->setRange(0, 13);
     m_fixIndex->setValue(0);
     m_fixIndex->setButtonSymbols(QAbstractSpinBox::NoButtons);
     m_fixIndex->setAlignment(Qt::AlignCenter);
-    m_fixIndex->setFixedSize(84, 36);
-    m_fixIndex->setToolTip(QStringLiteral("fix 档位（0-13）"));
-    fixRow->addWidget(m_fixIndex, 0, Qt::AlignVCenter);
-    fixRow->addWidget(makeLabel(QStringLiteral("0 – 13"), 10, QFont::Normal, Role::Faint, fixBlock),
-                      0, Qt::AlignVCenter);
-    fixRow->addStretch(1);
-    m_fixButton = new PillButton(QStringLiteral("发送 fix"), QString(), fixBlock);
+    m_fixIndex->setFixedSize(54, 30);
+    m_fixIndex->setToolTip(QStringLiteral("档位索引（0–13）；TFCP 仅 fix 0 有效（5.5V 安全钳位）"));
+    fixRow->addWidget(m_fixIndex);
+    m_fixButton = new PillButton(QStringLiteral("设档"), QString(), fixBlock);
     m_fixButton->setVariant(PillButton::Variant::Primary);
     m_fixButton->setPill(false);
-    m_fixButton->setTextPixelSize(12);
-    m_fixButton->setFixedHeight(36);
-    m_fixButton->setMinimumWidth(110);
+    m_fixButton->setTextPixelSize(11);
+    m_fixButton->setFixedHeight(30);
+    m_fixButton->setMinimumWidth(58);
     connect(m_fixButton, &QAbstractButton::clicked, this, [this]() {
         sendCommandLine(QStringLiteral("fix %1").arg(m_fixIndex->value()));
     });
-    fixRow->addWidget(m_fixButton, 0, Qt::AlignVCenter);
-    fixLayout->addLayout(fixRow);
-    card->body()->addWidget(fixBlock);
+    fixRow->addWidget(m_fixButton);
+    paramRow->addWidget(fixBlock, 0);
 
     auto *adjBlock = new QFrame(card);
     adjBlock->setObjectName(QStringLiteral("chargeSettingBlock"));
-    auto *adjLayout = new QVBoxLayout(adjBlock);
-    adjLayout->setContentsMargins(16, 13, 16, 14);
-    adjLayout->setSpacing(10);
-
-    auto *adjHead = new QHBoxLayout;
-    adjHead->setContentsMargins(0, 0, 0, 0);
-    adjHead->setSpacing(8);
-    adjHead->addWidget(makeLabel(QStringLiteral("电压步进"), 13, QFont::DemiBold, Role::Text,
-                                 adjBlock));
-    QLabel *adjChip = makeLabel(QStringLiteral("adj"), 10, QFont::DemiBold, Role::Faint, adjBlock);
-    adjChip->setObjectName(QStringLiteral("chargeChip"));
-    adjChip->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
-    adjHead->addWidget(adjChip);
-    adjHead->addStretch(1);
-    adjHead->addWidget(makeLabel(QStringLiteral("按方向步进调节"), 11, QFont::Normal, Role::Muted,
-                                 adjBlock));
-    adjLayout->addLayout(adjHead);
-
-    auto *adjRow = new QHBoxLayout;
-    adjRow->setContentsMargins(0, 0, 0, 0);
-    adjRow->setSpacing(8);
-    adjRow->addWidget(makeLabel(QStringLiteral("方向"), 11, QFont::Normal, Role::Muted, adjBlock),
-                      0, Qt::AlignVCenter);
+    auto *adjRow = new QHBoxLayout(adjBlock);
+    adjRow->setContentsMargins(8, 7, 8, 7);
+    adjRow->setSpacing(5);
+    adjRow->addWidget(makeLabel(QStringLiteral("adj"), 11, QFont::DemiBold, Role::Text, adjBlock));
     m_adjDir = new ChevronComboBox(adjBlock);
-    m_adjDir->addItem(QStringLiteral("加 (1)"), 1);
-    m_adjDir->addItem(QStringLiteral("减 (0)"), 0);
-    m_adjDir->setFixedHeight(36);
-    m_adjDir->setMinimumWidth(96);
-    m_adjDir->setToolTip(QStringLiteral("adj 方向：1 增加 / 0 减少"));
-    adjRow->addWidget(m_adjDir, 0, Qt::AlignVCenter);
-    adjRow->addSpacing(4);
-    adjRow->addWidget(makeLabel(QStringLiteral("电压"), 11, QFont::Normal, Role::Muted, adjBlock),
-                      0, Qt::AlignVCenter);
+    m_adjDir->addItem(QStringLiteral("升 (1)"), 1);
+    m_adjDir->addItem(QStringLiteral("降 (0)"), 0);
+    m_adjDir->setFixedHeight(30);
+    m_adjDir->setMinimumWidth(70);
+    adjRow->addWidget(m_adjDir);
     m_adjMv = new QSpinBox(adjBlock);
     m_adjMv->setRange(10, 5000);
     m_adjMv->setSingleStep(10);
     m_adjMv->setValue(100);
     m_adjMv->setSuffix(QStringLiteral(" mV"));
     m_adjMv->setButtonSymbols(QAbstractSpinBox::NoButtons);
-    m_adjMv->setFixedHeight(36);
-    m_adjMv->setMinimumWidth(120);
-    m_adjMv->setToolTip(QStringLiteral("adj 调节电压，单位 mV"));
-    adjRow->addWidget(m_adjMv, 0, Qt::AlignVCenter);
-    adjRow->addStretch(1);
-    m_adjButton = new PillButton(QStringLiteral("发送 adj"), QString(), adjBlock);
+    m_adjMv->setFixedHeight(30);
+    m_adjMv->setMinimumWidth(88);
+    m_adjMv->setToolTip(QStringLiteral("步长 mV：固件 cmd_adj 当前要求显式传入步长（TFCP 默认 100 mV）"));
+    adjRow->addWidget(m_adjMv);
+    m_adjButton = new PillButton(QStringLiteral("调压"), QString(), adjBlock);
     m_adjButton->setVariant(PillButton::Variant::Primary);
     m_adjButton->setPill(false);
-    m_adjButton->setTextPixelSize(12);
-    m_adjButton->setFixedHeight(36);
-    m_adjButton->setMinimumWidth(110);
+    m_adjButton->setTextPixelSize(11);
+    m_adjButton->setFixedHeight(30);
+    m_adjButton->setMinimumWidth(58);
     connect(m_adjButton, &QAbstractButton::clicked, this, [this]() {
         sendCommandLine(QStringLiteral("adj %1 %2")
                             .arg(m_adjDir->currentData().toInt())
                             .arg(m_adjMv->value()));
     });
-    adjRow->addWidget(m_adjButton, 0, Qt::AlignVCenter);
-    adjLayout->addLayout(adjRow);
-    card->body()->addWidget(adjBlock);
+    adjRow->addWidget(m_adjButton);
+    paramRow->addWidget(adjBlock, 0);
+    paramRow->addStretch(1);
+    card->body()->addLayout(paramRow);
 
-    card->body()->addStretch(1);
-    QLabel *hint = makeLabel(QStringLiteral("调节命令会立即通过当前连接发送，响应显示在右侧“最近输出”。"), 11,
-                             QFont::Normal, Role::Faint, card);
-    hint->setWordWrap(true);
-    card->body()->addWidget(hint);
-
-    layout->addWidget(card, 1);
-    QWidget *preview = buildPreviewCard(page, &m_parameterPreview,
-                                        QStringLiteral("chargeParamPreview"));
-    preview->setFixedWidth(288);
-    layout->addWidget(preview);
-    return page;
+    m_protoHintLabel = makeLabel(QString(), 10, QFont::Normal, Role::Muted, card);
+    m_protoHintLabel->setWordWrap(true);
+    card->body()->addWidget(m_protoHintLabel);
+    return card;
 }
 
-QWidget *ChargeProtocolPage::buildCustomTab()
+QWidget *ChargeProtocolPage::buildTfcpCard(QWidget *parent)
 {
-    auto *page = new QWidget(this);
-    auto *layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(14);
+    m_tfcpPanel = new QWidget(parent);
+    auto *outer = new QVBoxLayout(m_tfcpPanel);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->addSpacing(0);
 
-    auto *card = new GlassCard(page);
-    card->setRadius(20);
-    card->setContentMargins(QMargins(22, 16, 22, 16));
+    auto *card = new GlassCard(m_tfcpPanel);
+    card->setRadius(18);
+    card->setContentMargins(QMargins(14, 12, 14, 13));
     card->setSpacing(10);
 
     auto *header = new QHBoxLayout;
     header->setContentsMargins(0, 0, 0, 0);
-    header->setSpacing(8);
-    header->addWidget(makeLabel(QStringLiteral("自定义命令"), 16, QFont::Bold, Role::Text, card));
-    QLabel *chip = makeLabel(QStringLiteral("最长 127 字符"), 10, QFont::DemiBold, Role::Faint, card);
-    chip->setObjectName(QStringLiteral("chargeChip"));
-    chip->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
-    header->addWidget(chip);
+    header->addWidget(makeLabel(QStringLiteral("TFCP 专属命令"), 14, QFont::Bold, Role::Text, card));
     header->addStretch(1);
-    header->addWidget(makeLabel(QStringLiteral("Enter 直接发送"), 11, QFont::Normal, Role::Faint,
-                                 card));
+    header->addWidget(makeLabel(QStringLiteral("vset 需在 READY 状态"), 10, QFont::Normal, Role::Faint, card));
     card->body()->addLayout(header);
 
-    QLabel *desc = makeLabel(QStringLiteral("向设备发送任意文本命令，回复会实时显示在下方“最近输出”与运行日志中。"),
-                             11, QFont::Normal, Role::Muted, card);
-    desc->setWordWrap(true);
-    card->body()->addWidget(desc);
+    auto *vsetBlock = new QFrame(card);
+    vsetBlock->setObjectName(QStringLiteral("chargeSettingBlock"));
+    auto *vsetLayout = new QVBoxLayout(vsetBlock);
+    vsetLayout->setContentsMargins(12, 10, 12, 10);
+    vsetLayout->setSpacing(8);
 
-    auto *inputRow = new QHBoxLayout;
-    inputRow->setContentsMargins(0, 0, 0, 0);
-    inputRow->setSpacing(10);
-    m_customEdit = new QLineEdit(card);
-    m_customEdit->setPlaceholderText(QStringLiteral("例如：sfcp test / cap"));
-    m_customEdit->setMaxLength(127);
-    m_customEdit->setFixedHeight(40);
-    m_customEdit->setFont(uiFont(13));
-    connect(m_customEdit, &QLineEdit::returnPressed, this, &ChargeProtocolPage::sendCustomCommand);
-    inputRow->addWidget(m_customEdit, 1, Qt::AlignVCenter);
-    m_sendButton = new PillButton(QStringLiteral("发送"), QStringLiteral("chevron-right"), card);
-    m_sendButton->setVariant(PillButton::Variant::Primary);
-    m_sendButton->setTextPixelSize(12);
-    m_sendButton->setIconSize(14);
-    m_sendButton->setFixedHeight(40);
-    m_sendButton->setMinimumWidth(104);
-    connect(m_sendButton, &QAbstractButton::clicked, this, &ChargeProtocolPage::sendCustomCommand);
-    inputRow->addWidget(m_sendButton, 0, Qt::AlignVCenter);
-    card->body()->addLayout(inputRow);
+    auto *vRow = new QHBoxLayout;
+    vRow->setContentsMargins(0, 0, 0, 0);
+    vRow->setSpacing(8);
+    vRow->addWidget(makeLabel(QStringLiteral("电压"), 11, QFont::Normal, Role::Muted, vsetBlock));
+    m_vsetMv = new QSpinBox(vsetBlock);
+    m_vsetMv->setRange(4200, 21000);
+    m_vsetMv->setSingleStep(100);
+    m_vsetMv->setValue(5500);
+    m_vsetMv->setSuffix(QStringLiteral(" mV"));
+    m_vsetMv->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    m_vsetMv->setFixedHeight(32);
+    m_vsetMv->setMinimumWidth(92);
+    m_vsetMv->setToolTip(QStringLiteral("目标电压 4200–21000 mV（实际按充电头回报 cap 范围校验）"));
+    vRow->addWidget(m_vsetMv);
+    m_vsetUseMa = new QCheckBox(QStringLiteral("电流"), vsetBlock);
+    m_vsetUseMa->setChecked(true);
+    m_vsetUseMa->setToolTip(QStringLiteral("勾选指定目标电流；不勾选则只发 tfcp vset <mv>，沿用当前目标电流"));
+    vRow->addWidget(m_vsetUseMa);
+    m_vsetMa = new QSpinBox(vsetBlock);
+    m_vsetMa->setRange(300, 9000);
+    m_vsetMa->setSingleStep(100);
+    m_vsetMa->setValue(2200);
+    m_vsetMa->setSuffix(QStringLiteral(" mA"));
+    m_vsetMa->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    m_vsetMa->setFixedHeight(32);
+    m_vsetMa->setMinimumWidth(92);
+    m_vsetMa->setToolTip(QStringLiteral("目标电流 300–9000 mA（实际按充电头回报 cap 范围校验）"));
+    vRow->addWidget(m_vsetMa);
+    vRow->addStretch(1);
+    auto *vsetBtn = new PillButton(QStringLiteral("发送 vset"), QString(), vsetBlock);
+    vsetBtn->setVariant(PillButton::Variant::Primary);
+    vsetBtn->setPill(false);
+    vsetBtn->setTextPixelSize(11);
+    vsetBtn->setFixedHeight(32);
+    connect(vsetBtn, &QAbstractButton::clicked, this, &ChargeProtocolPage::sendTfcpVset);
+    vRow->addWidget(vsetBtn);
+    vsetLayout->addLayout(vRow);
+    connect(m_vsetUseMa, &QCheckBox::toggled, m_vsetMa, &QWidget::setEnabled);
 
-    layout->addWidget(card);
-    QWidget *preview = buildPreviewCard(page, &m_customPreview,
-                                        QStringLiteral("chargeCustomPreview"));
-    layout->addWidget(preview, 1);
-    return page;
+    auto *optRow = new QHBoxLayout;
+    optRow->setContentsMargins(0, 0, 0, 0);
+    optRow->setSpacing(8);
+    auto *infoBtn = new PillButton(QStringLiteral("tfcp info"), QString(), vsetBlock);
+    infoBtn->setVariant(PillButton::Variant::Outline);
+    infoBtn->setPill(false);
+    infoBtn->setTextPixelSize(11);
+    infoBtn->setFixedHeight(32);
+    connect(infoBtn, &QAbstractButton::clicked, this, [this]() { sendCommandLine(QStringLiteral("tfcp info")); });
+    optRow->addWidget(infoBtn);
+    auto *openBtn = new PillButton(QStringLiteral("tfcp open 启动"), QString(), vsetBlock);
+    openBtn->setVariant(PillButton::Variant::Outline);
+    openBtn->setPill(false);
+    openBtn->setTextPixelSize(11);
+    openBtn->setFixedHeight(32);
+    openBtn->setToolTip(QStringLiteral("跳过 ABCDIP 前缀限制（仍校验 CRC/A6/A5/B2），发送 tfcp open"));
+    connect(openBtn, &QAbstractButton::clicked, this, [this]() { sendCommandLine(QStringLiteral("tfcp open")); });
+    optRow->addWidget(openBtn);
+    optRow->addStretch(1);
+    vsetLayout->addLayout(optRow);
+    card->body()->addWidget(vsetBlock);
+
+    card->body()->addWidget(makeLabel(QStringLiteral("线序嗅探（高电平 / 时长；阻塞数百 ms 后自动恢复默认线序）"), 11, QFont::DemiBold, Role::Text, card));
+    auto *sniffRow = new QHBoxLayout;
+    sniffRow->setContentsMargins(0, 0, 0, 0);
+    sniffRow->setSpacing(8);
+    m_sniffSwap = new ChevronComboBox(card);
+    m_sniffSwap->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_sniffSwap->setMinimumContentsLength(8);
+    m_sniffSwap->addItem(QStringLiteral("swap=0"), 0);
+    m_sniffSwap->addItem(QStringLiteral("swap=1"), 1);
+    m_sniffSwap->setFixedHeight(32);
+    m_sniffSwap->setMinimumWidth(128);
+    m_sniffSwap->setToolTip(QStringLiteral("swap=0：SDA=DP / SCL=DM（默认反线序）\nswap=1：SDA=DM / SCL=DP（正常线序）"));
+    sniffRow->addWidget(m_sniffSwap, 1);
+
+    m_sniffMv = new QSpinBox(card);
+    m_sniffMv->setRange(1000, 3600);
+    m_sniffMv->setSingleStep(100);
+    m_sniffMv->setValue(3300);
+    m_sniffMv->setSuffix(QStringLiteral(" mV"));
+    m_sniffMv->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    m_sniffMv->setFixedHeight(32);
+    m_sniffMv->setMinimumWidth(88);
+    m_sniffMv->setToolTip(QStringLiteral("总线高电平 mV（默认 3300）"));
+    sniffRow->addWidget(m_sniffMv);
+
+    m_sniffMs = new QSpinBox(card);
+    m_sniffMs->setRange(50, 900);
+    m_sniffMs->setSingleStep(50);
+    m_sniffMs->setValue(400);
+    m_sniffMs->setSuffix(QStringLiteral(" ms"));
+    m_sniffMs->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    m_sniffMs->setFixedHeight(32);
+    m_sniffMs->setMinimumWidth(80);
+    m_sniffMs->setToolTip(QStringLiteral("嗅探时长 ms（50–900，默认 400）"));
+    sniffRow->addWidget(m_sniffMs);
+
+    auto *sniffBtn = new PillButton(QStringLiteral("tfcp sniff"), QStringLiteral("activity"), card);
+    sniffBtn->setVariant(PillButton::Variant::Outline);
+    sniffBtn->setPill(false);
+    sniffBtn->setTextPixelSize(11);
+    sniffBtn->setFixedHeight(32);
+    sniffBtn->setMinimumWidth(96);
+    sniffBtn->setToolTip(QStringLiteral("发送 tfcp sniff <swap> <mv> <ms>；固件执行期间会短暂阻塞，结束后自动恢复默认线序"));
+    connect(sniffBtn, &QAbstractButton::clicked, this, &ChargeProtocolPage::sendTfcpSniff);
+    sniffRow->addWidget(sniffBtn);
+    card->body()->addLayout(sniffRow);
+
+    outer->addWidget(card);
+    return m_tfcpPanel;
 }
 
-QWidget *ChargeProtocolPage::buildWaveTab()
+QWidget *ChargeProtocolPage::buildVsCard(QWidget *parent)
+{
+    m_vsPanel = new QWidget(parent);
+    auto *outer = new QVBoxLayout(m_vsPanel);
+    outer->setContentsMargins(0, 0, 0, 0);
+
+    auto *card = new GlassCard(m_vsPanel);
+    card->setRadius(18);
+    card->setContentMargins(QMargins(18, 13, 18, 14));
+    card->setSpacing(10);
+
+    m_vsTitleLabel = makeLabel(QStringLiteral("VOOC 物理层配置"), 14, QFont::Bold, Role::Text, card);
+    card->body()->addWidget(m_vsTitleLabel);
+
+    auto *cfgRow = new QHBoxLayout;
+    cfgRow->setContentsMargins(0, 0, 0, 0);
+    cfgRow->setSpacing(8);
+    m_vsSwap = new ChevronComboBox(card);
+    m_vsSwap->addItem(QStringLiteral("0: CLK=DP / DAT=DM"), 0);
+    m_vsSwap->addItem(QStringLiteral("1: CLK=DM / DAT=DP"), 1);
+    m_vsSwap->setFixedHeight(32);
+    m_vsSwap->setMinimumWidth(170);
+    cfgRow->addWidget(m_vsSwap, 1);
+
+    m_vsMv = new QSpinBox(card);
+    m_vsMv->setRange(1500, 3600);
+    m_vsMv->setSingleStep(100);
+    m_vsMv->setValue(3300);
+    m_vsMv->setSuffix(QStringLiteral(" mV"));
+    m_vsMv->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    m_vsMv->setFixedHeight(32);
+    m_vsMv->setMinimumWidth(100);
+    cfgRow->addWidget(m_vsMv);
+    card->body()->addLayout(cfgRow);
+
+    auto *btnRow = new QHBoxLayout;
+    btnRow->setContentsMargins(0, 0, 0, 0);
+    btnRow->setSpacing(8);
+    auto *cfgBtn = new PillButton(QStringLiteral("下发 cfg"), QString(), card);
+    cfgBtn->setVariant(PillButton::Variant::Primary);
+    cfgBtn->setPill(false);
+    cfgBtn->setTextPixelSize(11);
+    cfgBtn->setFixedHeight(32);
+    connect(cfgBtn, &QAbstractButton::clicked, this, &ChargeProtocolPage::sendVsConfig);
+    btnRow->addWidget(cfgBtn);
+    m_vsInfoButton = new PillButton(QStringLiteral("读取 info"), QString(), card);
+    m_vsInfoButton->setVariant(PillButton::Variant::Outline);
+    m_vsInfoButton->setPill(false);
+    m_vsInfoButton->setTextPixelSize(11);
+    m_vsInfoButton->setFixedHeight(32);
+    connect(m_vsInfoButton, &QAbstractButton::clicked, this, &ChargeProtocolPage::sendQuickInfo);
+    btnRow->addWidget(m_vsInfoButton);
+    btnRow->addStretch(1);
+    card->body()->addLayout(btnRow);
+
+    outer->addWidget(card);
+    return m_vsPanel;
+}
+
+void ChargeProtocolPage::selectProtocol(const QString &proto, bool sendLaunch)
+{
+    m_selectedProto = proto.toLower();
+    for (auto it = m_protoTiles.begin(); it != m_protoTiles.end(); ++it)
+        static_cast<ActionTile *>(it.value())->setHighlighted(it.key() == m_selectedProto);
+    updateProtocolControls();
+    if (sendLaunch)
+        sendCommandLine(m_selectedProto);
+}
+
+void ChargeProtocolPage::updateProtocolControls()
+{
+    const QString proto = m_selectedProto;
+    if (m_activeProtoLabel)
+        m_activeProtoLabel->setText(QStringLiteral("当前选中：%1").arg(proto.toUpper()));
+
+    const bool isTfcp = proto == QStringLiteral("tfcp");
+    const bool isVooc = proto == QStringLiteral("vooc");
+    const bool isSvooc = proto == QStringLiteral("svooc");
+    const bool isVs = isVooc || isSvooc;
+    const bool isPortOnly = proto == QStringLiteral("dcp") || proto == QStringLiteral("apple");
+
+    if (m_tfcpPanel)
+        m_tfcpPanel->setVisible(isTfcp);
+    if (m_vsPanel)
+        m_vsPanel->setVisible(isVs);
+    if (m_vsTitleLabel && isVs)
+        m_vsTitleLabel->setText(QStringLiteral("%1 物理层配置（VOOC/SVOOC 共用）").arg(proto.toUpper()));
+
+    const bool canFix = !isVooc && !isSvooc && !isPortOnly;
+    if (m_fixIndex)
+        m_fixIndex->setEnabled(canFix);
+    if (m_fixButton) {
+        m_fixButton->setEnabled(canFix);
+        m_fixButton->setToolTip(canFix ? QStringLiteral("发送 fix <档位>")
+                                       : QStringLiteral("%1 不支持 fix 固定档").arg(proto.toUpper()));
+    }
+
+    const bool canAdj = !isSvooc && !isPortOnly;
+    if (m_adjDir)
+        m_adjDir->setEnabled(canAdj);
+    if (m_adjMv)
+        m_adjMv->setEnabled(canAdj);
+    if (m_adjButton) {
+        m_adjButton->setEnabled(canAdj);
+        m_adjButton->setToolTip(canAdj ? QStringLiteral("发送 adj <1|0> <mv>")
+                                       : QStringLiteral("%1 不支持 adj 调压").arg(proto.toUpper()));
+    }
+    if (isVooc && m_adjMv)
+        m_adjMv->setValue(100);
+
+    if (m_protoHintLabel) {
+        QString hint;
+        if (isTfcp) {
+            hint = QStringLiteral("TFCP：支持 vset 精确设压设流、adj 保持当前电流调压；fix 0 在固件中执行 5.5V 安全钳位。");
+        } else if (isVooc) {
+            hint = QStringLiteral("VOOC：仅支持 adj 步进调压（4000–5500 mV，建议 100 mV，连发 2 帧应答）；不支持 fix / vset。");
+        } else if (isSvooc) {
+            hint = QStringLiteral("SVOOC：13 段握手后按实测 VBUS 进入单固定档；不支持 fix / adj，可查看 info 握手进度。");
+        } else if (isPortOnly) {
+            hint = QStringLiteral("%1 仅用于供电端口识别，固件不支持 fix / adj 调压。").arg(proto.toUpper());
+        } else {
+            hint = QStringLiteral("%1：支持通用 fix 固定档与 adj 步进调压；点击上方卡片已发送启动命令。").arg(proto.toUpper());
+        }
+        m_protoHintLabel->setText(hint);
+    }
+}
+
+QWidget *ChargeProtocolPage::buildWaveView()
 {
     auto *page = new QWidget(this);
     auto *layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(14);
+    layout->setSpacing(12);
 
     auto *controlCard = new GlassCard(page);
     controlCard->setRadius(20);
@@ -1043,13 +2035,10 @@ QWidget *ChargeProtocolPage::buildWaveTab()
     auto *toolbar = new QHBoxLayout;
     toolbar->setContentsMargins(0, 0, 0, 0);
     toolbar->setSpacing(10);
-    toolbar->addWidget(makeLabel(QStringLiteral("采集分组"), 11, QFont::Normal, Role::Muted,
-                                 controlCard),
-                       0, Qt::AlignVCenter);
+    toolbar->addWidget(makeLabel(QStringLiteral("采集分组"), 11, QFont::Normal, Role::Muted, controlCard), 0, Qt::AlignVCenter);
 
     m_waveGroupSwitch = new SegmentSwitcher(
-        {QStringLiteral("VBUS"), QStringLiteral("CC1 + CC2"), QStringLiteral("D+ + D-")}, {}, 84,
-        controlCard);
+        {QStringLiteral("VBUS"), QStringLiteral("CC1 + CC2"), QStringLiteral("D+ + D-")}, {}, 84, controlCard);
     m_waveGroupSwitch->onActivated = [this](int index) { setWaveGroup(index + 1); };
     toolbar->addWidget(m_waveGroupSwitch, 0, Qt::AlignVCenter);
     toolbar->addStretch(1);
@@ -1059,15 +2048,14 @@ QWidget *ChargeProtocolPage::buildWaveTab()
     m_waveStatusLabel->setColor(Theme::instance().palette().textMuted);
     toolbar->addWidget(m_waveStatusLabel, 0, Qt::AlignVCenter);
 
-    m_stopWaveButton = new PillButton(QStringLiteral("停止波形"), QStringLiteral("stop"),
-                                      controlCard);
+    m_stopWaveButton = new PillButton(QStringLiteral("停止波形"), QStringLiteral("stop"), controlCard);
     m_stopWaveButton->setVariant(PillButton::Variant::Outline);
     m_stopWaveButton->setPill(false);
     m_stopWaveButton->setTextPixelSize(12);
     m_stopWaveButton->setIconSize(14);
     m_stopWaveButton->setFixedHeight(36);
     m_stopWaveButton->setMinimumWidth(112);
-    m_stopWaveButton->setToolTip(QStringLiteral("停止波形上传（当前无采集时无操作）"));
+    m_stopWaveButton->setToolTip(QStringLiteral("发送 wave off 停止波形上传"));
     connect(m_stopWaveButton, &QAbstractButton::clicked, this, &ChargeProtocolPage::stopWave);
     toolbar->addWidget(m_stopWaveButton, 0, Qt::AlignVCenter);
     controlCard->body()->addLayout(toolbar);
@@ -1085,11 +2073,9 @@ QWidget *ChargeProtocolPage::buildWaveTab()
     auto *plotHeader = new QHBoxLayout;
     plotHeader->setContentsMargins(0, 0, 0, 0);
     plotHeader->setSpacing(8);
-    plotHeader->addWidget(makeLabel(QStringLiteral("实时电压曲线"), 15, QFont::Bold, Role::Text,
-                                     plotCard));
+    plotHeader->addWidget(makeLabel(QStringLiteral("实时电压曲线"), 15, QFont::Bold, Role::Text, plotCard));
     plotHeader->addStretch(1);
-    m_plotSubtitleLabel = makeLabel(QStringLiteral("200 Hz · 6s 窗口 · mV"), 10, QFont::DemiBold,
-                                     Role::Faint, plotCard);
+    m_plotSubtitleLabel = makeLabel(QStringLiteral("200 Hz · 6s 窗口 · mV"), 10, QFont::DemiBold, Role::Faint, plotCard);
     m_plotSubtitleLabel->setObjectName(QStringLiteral("chargeChip"));
     m_plotSubtitleLabel->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
     plotHeader->addWidget(m_plotSubtitleLabel);
@@ -1109,43 +2095,30 @@ QWidget *ChargeProtocolPage::buildWaveTab()
     auto *zoomRow = new QHBoxLayout;
     zoomRow->setContentsMargins(0, 0, 0, 0);
     zoomRow->setSpacing(8);
-    zoomRow->addWidget(makeLabel(QStringLiteral("缩放轴"), 11, QFont::DemiBold, Role::Muted,
-                                 plotCard),
-                       0, Qt::AlignVCenter);
-    m_zoomXAxisButton =
-        makeZoomButton(QStringLiteral("X 轴"),
-                       QStringLiteral("选中 X 轴：Ctrl + 滚轮连续缩放时间轴，拖动或滚轮平移历史"));
-    m_zoomYAxisButton = makeZoomButton(
-        QStringLiteral("Y 轴"),
-        QStringLiteral("选中 Y 轴：Ctrl + 滚轮连续缩放电压轴，支持宽范围到毫伏级精细缩放"));
+    zoomRow->addWidget(makeLabel(QStringLiteral("缩放轴"), 11, QFont::DemiBold, Role::Muted, plotCard), 0, Qt::AlignVCenter);
+    m_zoomXAxisButton = makeZoomButton(QStringLiteral("X 轴"), QStringLiteral("选中 X 轴：Ctrl + 滚轮连续缩放时间轴，拖动或滚轮平移历史"));
+    m_zoomYAxisButton = makeZoomButton(QStringLiteral("Y 轴"), QStringLiteral("选中 Y 轴：Ctrl + 滚轮连续缩放电压轴"));
     zoomRow->addWidget(m_zoomXAxisButton);
     zoomRow->addWidget(m_zoomYAxisButton);
     zoomRow->addSpacing(2);
-    m_zoomResetButton = makeZoomButton(
-        QStringLiteral("重置"), QStringLiteral("恢复默认 6 秒窗口、最新数据位置与自动 Y 轴范围"));
+    m_zoomResetButton = makeZoomButton(QStringLiteral("重置"), QStringLiteral("恢复默认 6 秒窗口、最新数据位置与自动 Y 轴范围"));
     m_zoomResetButton->setMinimumWidth(54);
     zoomRow->addWidget(m_zoomResetButton);
-    m_zoomFitAllButton = makeZoomButton(
-        QStringLiteral("全览"), QStringLiteral("缩放至显示全部已保存历史数据并恢复自动 Y 轴"));
+    m_zoomFitAllButton = makeZoomButton(QStringLiteral("全览"), QStringLiteral("缩放至显示全部已保存历史数据并恢复自动 Y 轴"));
     m_zoomFitAllButton->setMinimumWidth(54);
     zoomRow->addWidget(m_zoomFitAllButton);
     zoomRow->addStretch(1);
-    zoomRow->addWidget(makeLabel(QStringLiteral("拖动平移 · Ctrl 缩放"), 11, QFont::Normal,
-                                 Role::Faint, plotCard),
-                       0, Qt::AlignVCenter);
+    zoomRow->addWidget(makeLabel(QStringLiteral("拖动平移 · Ctrl 缩放"), 11, QFont::Normal, Role::Faint, plotCard), 0, Qt::AlignVCenter);
     zoomRow->addSpacing(4);
-    m_zoomStateLabel = makeLabel(QStringLiteral("X 1× · Y 1×"), 10, QFont::DemiBold, Role::Faint,
-                                 plotCard);
+    m_zoomStateLabel = makeLabel(QStringLiteral("X 1× · Y 1×"), 10, QFont::DemiBold, Role::Faint, plotCard);
     m_zoomStateLabel->setObjectName(QStringLiteral("chargeChip"));
     m_zoomStateLabel->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
-    zoomRow->addWidget(m_zoomStateLabel, 0, Qt::AlignVCenter);
+    zoomRow->addWidget(m_zoomStateLabel);
     plotCard->body()->addLayout(zoomRow);
 
     m_plot = new ChargeWavePlot(plotCard);
     m_plot->setPeriodMs(5);
-    m_plot->setToolTip(QStringLiteral(
-        "拖动平移历史 · 滚轮前后浏览 · Ctrl + 滚轮缩放所选轴 · 双击重置 · "
-        "悬停查看采样值 · 点击两点测量时间间隔 · 右键清除测距"));
+    m_plot->setToolTip(QStringLiteral("拖动平移历史 · 滚轮前后浏览 · Ctrl + 滚轮缩放所选轴 · 双击重置 · 悬停查看采样值 · 点击两点测量时间间隔 · 右键清除测距"));
     m_plot->setPlaceholder(wavePlaceholder());
     connect(m_plot, &ChargeWavePlot::zoomChanged, this, &ChargeProtocolPage::updateZoomUi);
     connect(m_zoomXAxisButton, &QAbstractButton::clicked, this, [this]() { selectZoomAxis(false); });
@@ -1169,16 +2142,46 @@ QWidget *ChargeProtocolPage::buildWaveTab()
     bodyRow->addWidget(plotCard, 1);
 
     auto *sidePane = new QWidget(page);
-    sidePane->setFixedWidth(300);
+    sidePane->setFixedWidth(280);
     auto *sideLayout = new QVBoxLayout(sidePane);
     sideLayout->setContentsMargins(0, 0, 0, 0);
-    sideLayout->setSpacing(14);
+    sideLayout->setSpacing(12);
     sideLayout->addWidget(buildValueCard(sidePane));
     sideLayout->addWidget(buildStatusCard(sidePane));
     sideLayout->addStretch(1);
     bodyRow->addWidget(sidePane);
 
     layout->addLayout(bodyRow, 1);
+
+    auto *cmdBar = new GlassCard(page);
+    cmdBar->setRadius(16);
+    cmdBar->setContentMargins(QMargins(16, 10, 16, 10));
+    cmdBar->setSpacing(0);
+    auto *cmdRow = new QHBoxLayout;
+    cmdRow->setContentsMargins(0, 0, 0, 0);
+    cmdRow->setSpacing(10);
+    cmdRow->addWidget(makeLabel(QStringLiteral("命令"), 11, QFont::DemiBold, Role::Muted, cmdBar));
+    auto *waveCmdEdit = new QLineEdit(cmdBar);
+    waveCmdEdit->setPlaceholderText(QStringLiteral("波形采集时也可直接输入命令（如 tfcp info、cap、adj 1 100），Enter 发送"));
+    waveCmdEdit->setMaxLength(127);
+    waveCmdEdit->setFixedHeight(34);
+    auto sendWaveCmd = [this, waveCmdEdit]() {
+        if (sendCommandLine(waveCmdEdit->text()))
+            waveCmdEdit->clear();
+    };
+    connect(waveCmdEdit, &QLineEdit::returnPressed, this, sendWaveCmd);
+    cmdRow->addWidget(waveCmdEdit, 1);
+    auto *sendWaveBtn = new PillButton(QStringLiteral("发送"), QString(), cmdBar);
+    sendWaveBtn->setVariant(PillButton::Variant::Primary);
+    sendWaveBtn->setPill(false);
+    sendWaveBtn->setTextPixelSize(11);
+    sendWaveBtn->setFixedHeight(34);
+    sendWaveBtn->setMinimumWidth(76);
+    connect(sendWaveBtn, &QAbstractButton::clicked, this, sendWaveCmd);
+    cmdRow->addWidget(sendWaveBtn);
+    cmdBar->body()->addLayout(cmdRow);
+    layout->addWidget(cmdBar);
+
     return page;
 }
 
@@ -1200,8 +2203,7 @@ QWidget *ChargeProtocolPage::buildValueCard(QWidget *parent)
     header->addWidget(chip);
     card->body()->addLayout(header);
 
-    m_valueEmptyLabel = makeLabel(QStringLiteral("选择分组后显示最新电压"), 11, QFont::Normal,
-                                   Role::Faint, card);
+    m_valueEmptyLabel = makeLabel(QStringLiteral("选择分组后显示最新电压"), 11, QFont::Normal, Role::Faint, card);
     m_valueEmptyLabel->setWordWrap(true);
     card->body()->addWidget(m_valueEmptyLabel);
 
@@ -1250,22 +2252,19 @@ QWidget *ChargeProtocolPage::buildStatusCard(QWidget *parent)
     card->setContentMargins(QMargins(18, 14, 18, 16));
     card->setSpacing(10);
 
-    card->body()->addWidget(makeLabel(QStringLiteral("采集状态"), 14, QFont::DemiBold, Role::Text,
-                                      card));
+    card->body()->addWidget(makeLabel(QStringLiteral("采集状态"), 14, QFont::DemiBold, Role::Text, card));
 
     auto *list = new QVBoxLayout;
     list->setContentsMargins(0, 0, 0, 0);
     list->setSpacing(8);
 
-    auto addStat = [this, card, list](const QString &caption, const QString &initial,
-                                      QLabel *&valueLabel) {
+    auto addStat = [this, card, list](const QString &caption, const QString &initial, QLabel *&valueLabel) {
         auto *row = new QFrame(card);
         row->setObjectName(QStringLiteral("chargeStatTile"));
         auto *rowLayout = new QHBoxLayout(row);
         rowLayout->setContentsMargins(12, 9, 12, 9);
         rowLayout->setSpacing(10);
-        rowLayout->addWidget(makeLabel(caption, 11, QFont::Normal, Role::Muted, row), 0,
-                             Qt::AlignVCenter);
+        rowLayout->addWidget(makeLabel(caption, 11, QFont::Normal, Role::Muted, row), 0, Qt::AlignVCenter);
         rowLayout->addStretch(1);
         valueLabel = makeLabel(initial, 13, QFont::DemiBold, Role::Text, row);
         valueLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -1281,84 +2280,6 @@ QWidget *ChargeProtocolPage::buildStatusCard(QWidget *parent)
     return card;
 }
 
-QWidget *ChargeProtocolPage::buildLogTab()
-{
-    auto *page = new QWidget(this);
-    auto *layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(0);
-
-    auto *card = new GlassCard(page);
-    card->setRadius(20);
-    card->setContentMargins(QMargins(22, 16, 22, 20));
-    card->setSpacing(12);
-
-    auto *header = new QHBoxLayout;
-    header->setContentsMargins(0, 0, 0, 0);
-    header->setSpacing(8);
-    header->addWidget(makeLabel(QStringLiteral("运行日志"), 16, QFont::Bold, Role::Text, card));
-    QLabel *chip = makeLabel(QStringLiteral("设备输出与发送命令回显"), 10, QFont::DemiBold,
-                             Role::Faint, card);
-    chip->setObjectName(QStringLiteral("chargeChip"));
-    chip->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
-    header->addWidget(chip);
-    header->addStretch(1);
-
-    auto *copyButton = new PillButton(QStringLiteral("复制全部"), QStringLiteral("copy"), card);
-    copyButton->setVariant(PillButton::Variant::Ghost);
-    copyButton->setPill(false);
-    copyButton->setTextPixelSize(11);
-    copyButton->setIconSize(14);
-    copyButton->setFixedHeight(30);
-    connect(copyButton, &QAbstractButton::clicked, this, [this]() {
-        if (m_logView)
-            QGuiApplication::clipboard()->setText(m_logView->toPlainText());
-    });
-    header->addWidget(copyButton);
-
-    auto *clearButton = new PillButton(QStringLiteral("清空"), QString(), card);
-    clearButton->setVariant(PillButton::Variant::Ghost);
-    clearButton->setPill(false);
-    clearButton->setTextPixelSize(11);
-    clearButton->setFixedHeight(30);
-    connect(clearButton, &QAbstractButton::clicked, this, [this]() {
-        for (QPlainTextEdit *edit :
-             {m_logView, m_protocolPreview, m_parameterPreview, m_customPreview}) {
-            if (edit)
-                edit->clear();
-        }
-    });
-    header->addWidget(clearButton);
-    card->body()->addLayout(header);
-
-    m_logView = new QPlainTextEdit(card);
-    m_logView->setObjectName(QStringLiteral("chargeLog"));
-    m_logView->setReadOnly(true);
-    m_logView->setMaximumBlockCount(2000);
-    m_logView->setFont(uiFont(12));
-    m_logView->setLineWrapMode(QPlainTextEdit::NoWrap);
-    m_logView->setPlaceholderText(QStringLiteral("连接 CDC 虚拟串口后，这里显示设备日志与命令回显"));
-    card->body()->addWidget(m_logView, 1);
-
-    layout->addWidget(card, 1);
-    return page;
-}
-
-void ChargeProtocolPage::selectTab(int index)
-{
-    if (index < 0 || index >= m_pageNav.size())
-        return;
-    m_currentTab = index;
-    for (int i = 0; i < m_pageNav.size(); ++i)
-        m_pageNav[i]->setActive(i == index);
-    if (m_stack)
-        m_stack->setCurrentIndex(index);
-    if (index == int(Tab::Log) && m_logView) {
-        m_logView->moveCursor(QTextCursor::End);
-        m_logView->ensureCursorVisible();
-    }
-}
-
 void ChargeProtocolPage::refreshTheme()
 {
     const Palette &palette = Theme::instance().palette();
@@ -1372,8 +2293,7 @@ void ChargeProtocolPage::refreshTheme()
     const QString onAccent = palette.onAccent.name(QColor::HexRgb);
     const QString accentSoft = palette.accentSoft.name(QColor::HexArgb);
     const QString windowAlt = palette.windowAlt.name(QColor::HexRgb);
-    const QString disabled =
-        Theme::blend(palette.textMuted, palette.surfaceSunken, 0.35).name(QColor::HexRgb);
+    const QString disabled = Theme::blend(palette.textMuted, palette.surfaceSunken, 0.35).name(QColor::HexRgb);
 
     QString qss = QStringLiteral(
         "QLineEdit, QSpinBox, QComboBox { background-color: @SUNKEN@; border: 1px solid @BORDER@;"
@@ -1382,30 +2302,23 @@ void ChargeProtocolPage::refreshTheme()
         "QLineEdit:hover, QSpinBox:hover, QComboBox:hover { border-color: @BORDER_STRONG@; }"
         "QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border-color: @ACCENT@; }"
         "QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled { color: @DISABLED@; }"
-        "QSpinBox::up-button, QSpinBox::down-button { width: 0px; border: none;"
-        " background: transparent; }"
+        "QSpinBox::up-button, QSpinBox::down-button { width: 0px; border: none; background: transparent; }"
         "QComboBox::drop-down { border: none; width: 22px; }"
-        "QComboBox QAbstractItemView { background-color: @WINDOW_ALT@; border: 1px solid @BORDER@;"
-        " outline: none; padding: 4px; color: @TEXT@; }"
+        "QComboBox QAbstractItemView { background-color: @WINDOW_ALT@; border: 1px solid @BORDER@; outline: none; padding: 4px; color: @TEXT@; }"
         "QComboBox QAbstractItemView::item { padding: 6px 10px; border-radius: 6px; color: @TEXT@; }"
-        "QComboBox QAbstractItemView::item:selected { background-color: @ACCENT_SOFT@;"
-        " color: @TEXT@; }"
-        "QPlainTextEdit#chargeLog, QPlainTextEdit#chargeProtocolPreview,"
-        " QPlainTextEdit#chargeParamPreview, QPlainTextEdit#chargeCustomPreview {"
-        " background-color: @SUNKEN@; border: 1px solid @BORDER@; border-radius: 12px;"
-        " padding: 10px; color: @TEXT@; selection-background-color: @ACCENT@;"
-        " selection-color: @ON_ACCENT@; }"
+        "QComboBox QAbstractItemView::item:selected { background-color: @ACCENT_SOFT@; color: @TEXT@; }"
+        "QCheckBox { color: @TEXT@; spacing: 6px; background: transparent; }"
+        "QPlainTextEdit#chargeLog { background-color: @SUNKEN@; border: 1px solid @BORDER@; border-radius: 12px; padding: 10px; color: @TEXT@; selection-background-color: @ACCENT@; selection-color: @ON_ACCENT@; }"
         "QStackedWidget#chargeStack { background: transparent; border: none; }"
+        "QScrollArea#chargeControlScroll { background: transparent; border: none; }"
+        "QSplitter#chargeWorkbenchSplitter::handle { background-color: transparent; }"
+        "QWidget#chargeScrollContent { background: transparent; }"
         "QFrame#chargeDivider { background-color: @BORDER@; border: none; }"
-        "QFrame#chargeSettingBlock { background-color: @SUNKEN@; border: 1px solid @BORDER@;"
-        " border-radius: 14px; }"
-        "QFrame#chargeChannelBox { background-color: @SUNKEN@; border: 1px solid @BORDER@;"
-        " border-radius: 12px; }"
-        "QFrame#chargeStatTile { background-color: @SUNKEN@; border: 1px solid @BORDER@;"
-        " border-radius: 10px; }"
+        "QFrame#chargeSettingBlock { background-color: @SUNKEN@; border: 1px solid @BORDER@; border-radius: 14px; }"
+        "QFrame#chargeChannelBox { background-color: @SUNKEN@; border: 1px solid @BORDER@; border-radius: 12px; }"
+        "QFrame#chargeStatTile { background-color: @SUNKEN@; border: 1px solid @BORDER@; border-radius: 10px; }"
         "QFrame#chargeHairline { background-color: @BORDER@; border: none; }"
-        "QLabel#chargeChip { background-color: @SUNKEN@; border: 1px solid @BORDER@;"
-        " border-radius: 9px; padding: 2px 8px; color: @FAINT@; }");
+        "QLabel#chargeChip { background-color: @SUNKEN@; border: 1px solid @BORDER@; border-radius: 9px; padding: 2px 8px; color: @FAINT@; }");
     qss.replace(QStringLiteral("@SUNKEN@"), sunken);
     qss.replace(QStringLiteral("@BORDER_STRONG@"), borderStrong);
     qss.replace(QStringLiteral("@BORDER@"), border);
@@ -1421,27 +2334,13 @@ void ChargeProtocolPage::refreshTheme()
     for (const LabelRef &entry : std::as_const(m_labels)) {
         QColor color;
         switch (entry.role) {
-        case Role::Text:
-            color = palette.text;
-            break;
-        case Role::Muted:
-            color = Theme::blend(palette.textMuted, palette.text, 0.22);
-            break;
-        case Role::Faint:
-            color = palette.textMuted;
-            break;
-        case Role::Accent:
-            color = palette.accent;
-            break;
-        case Role::Success:
-            color = palette.success;
-            break;
-        case Role::Warning:
-            color = palette.warning;
-            break;
-        case Role::Danger:
-            color = palette.danger;
-            break;
+        case Role::Text: color = palette.text; break;
+        case Role::Muted: color = Theme::blend(palette.textMuted, palette.text, 0.22); break;
+        case Role::Faint: color = palette.textMuted; break;
+        case Role::Accent: color = palette.accent; break;
+        case Role::Success: color = palette.success; break;
+        case Role::Warning: color = palette.warning; break;
+        case Role::Danger: color = palette.danger; break;
         }
         QPalette labelPalette = entry.label->palette();
         labelPalette.setColor(QPalette::WindowText, color);
@@ -1449,32 +2348,12 @@ void ChargeProtocolPage::refreshTheme()
     }
 
     if (m_deviceBadge) {
-        const QString iconName = m_mode == Mode::Cdc ? QStringLiteral("plug")
-                                                     : QStringLiteral("zap");
+        const QString iconName = m_mode == Mode::Cdc ? QStringLiteral("plug") : QStringLiteral("zap");
         m_deviceBadge->setPixmap(icons::pixmap(iconName, palette.accent, 21));
-        m_deviceBadge->setStyleSheet(
-            QStringLiteral("QLabel { background-color: %1; border: 1px solid %2;"
-                           " border-radius: 12px; }")
-                .arg(accentSoft,
-                     Theme::withAlpha(palette.accent, 0.24).name(QColor::HexArgb)));
+        m_deviceBadge->setStyleSheet(QStringLiteral("QLabel { background-color: %1; border: 1px solid %2; border-radius: 12px; }")
+            .arg(accentSoft, Theme::withAlpha(palette.accent, 0.24).name(QColor::HexArgb)));
     }
 
-    for (SidebarItem *item : std::as_const(m_pageNav)) {
-        if (item)
-            item->refreshTheme();
-    }
-
-    const QColor placeholderColor = Theme::blend(palette.textMuted, palette.text, 0.18);
-    for (QWidget *edit :
-         {static_cast<QWidget *>(m_customEdit), static_cast<QWidget *>(m_logView),
-          static_cast<QWidget *>(m_protocolPreview), static_cast<QWidget *>(m_parameterPreview),
-          static_cast<QWidget *>(m_customPreview)}) {
-        if (!edit)
-            continue;
-        QPalette editPalette = edit->palette();
-        editPalette.setColor(QPalette::PlaceholderText, placeholderColor);
-        edit->setPalette(editPalette);
-    }
 
     updateStatusColor();
     updateWaveStatusColor();
@@ -1793,8 +2672,9 @@ QString ChargeProtocolPage::linkName() const
 
 QString ChargeProtocolPage::notConnectedHint() const
 {
-    return m_mode == Mode::Cdc ? QStringLiteral("请先连接 CDC 虚拟串口")
-                               : QStringLiteral("请先连接 USB3 设备");
+    return m_mode == Mode::Cdc
+               ? QStringLiteral("未连接，请先点击左上角「连接设备」（当前：CDC 虚拟串口）")
+               : QStringLiteral("未连接，请先点击左上角「连接设备」（当前：USB3 设备）");
 }
 
 QString ChargeProtocolPage::wavePlaceholder() const
@@ -1811,17 +2691,11 @@ void ChargeProtocolPage::updateModeUi()
         m_usb3Controls->setVisible(m_mode == Mode::Usb3);
     if (m_cdcControls)
         m_cdcControls->setVisible(m_mode == Mode::Cdc);
-    if (m_transportHintLabel) {
-        m_transportHintLabel->setText(
+    if (m_console) {
+        m_console->setPlaceholder(
             m_mode == Mode::Cdc
-                ? QStringLiteral("命令通过 USB CDC 虚拟串口发送，设备回显可在右侧“最近输出”与“运行日志”中查看。")
-                : QStringLiteral("命令通过 USB3 EP3 文本通道发送，设备回显可在右侧“最近输出”与“运行日志”中查看。"));
-    }
-    if (m_logView) {
-        m_logView->setPlaceholderText(
-            m_mode == Mode::Cdc
-                ? QStringLiteral("连接 CDC 虚拟串口后，这里显示设备日志与命令回显")
-                : QStringLiteral("连接 USB3 设备后，这里显示设备日志与命令回显"));
+                ? QStringLiteral("连接 CDC 虚拟串口后，这里显示设备回显与发送记录\nCtrl + 滚轮缩放字号，可一键收起左侧参数栏")
+                : QStringLiteral("连接 USB3 设备后，这里显示设备回显与发送记录\nCtrl + 滚轮缩放字号，可一键收起左侧参数栏"));
     }
     if (m_plot && !m_waveRunning)
         m_plot->setPlaceholder(wavePlaceholder());
@@ -2031,23 +2905,57 @@ bool ChargeProtocolPage::sendCommandLine(const QString &line)
         return false;
 
     if (!isClientOpen()) {
-        appendLog(QStringLiteral("[未连接] %1\n").arg(notConnectedHint()));
+        appendLog(QStringLiteral("[未连接] %1（命令已记入历史，连接后按 ↑ 可直接重发）\n").arg(notConnectedHint()));
         return false;
     }
 
-    appendLog(QStringLiteral("> %1\n").arg(trimmed));
     const bool queued = sendClientCommand((trimmed + QLatin1Char('\n')).toUtf8());
-    if (!queued)
-        appendLog(QStringLiteral("[错误] 命令发送失败（设备未就绪或发送队列已满）\n"));
+    if (m_console) {
+        if (queued)
+            m_console->appendTx(trimmed);
+        else
+            m_console->appendLocal(QStringLiteral("[错误] 命令发送失败（设备未就绪或发送队列已满）\n"));
+    }
     return queued;
 }
 
-void ChargeProtocolPage::sendCustomCommand()
+
+void ChargeProtocolPage::sendQuickInfo()
 {
-    if (!m_customEdit)
+    if (m_selectedProto == QStringLiteral("tfcp"))
+        sendCommandLine(QStringLiteral("tfcp info"));
+    else if (m_selectedProto == QStringLiteral("vooc"))
+        sendCommandLine(QStringLiteral("vooc info"));
+    else if (m_selectedProto == QStringLiteral("svooc"))
+        sendCommandLine(QStringLiteral("svooc info"));
+    else
+        appendLog(QStringLiteral("[提示] %1 不支持 info 子命令（支持 TFCP / VOOC / SVOOC）\n").arg(m_selectedProto.toUpper()));
+}
+
+void ChargeProtocolPage::sendVsConfig()
+{
+    const QString proto = (m_selectedProto == QStringLiteral("svooc")) ? QStringLiteral("svooc") : QStringLiteral("vooc");
+    const int swap = m_vsSwap ? m_vsSwap->currentData().toInt() : 0;
+    const int mv = m_vsMv ? m_vsMv->value() : 3300;
+    sendCommandLine(QStringLiteral("%1 cfg %2 %3").arg(proto).arg(swap).arg(mv));
+}
+
+void ChargeProtocolPage::sendTfcpVset()
+{
+    if (!m_vsetMv)
         return;
-    if (sendCommandLine(m_customEdit->text()))
-        m_customEdit->clear();
+    QString cmd = QStringLiteral("tfcp vset %1").arg(m_vsetMv->value());
+    if (m_vsetUseMa && m_vsetUseMa->isChecked() && m_vsetMa)
+        cmd += QStringLiteral(" %1").arg(m_vsetMa->value());
+    sendCommandLine(cmd);
+}
+
+void ChargeProtocolPage::sendTfcpSniff()
+{
+    const int swap = m_sniffSwap ? m_sniffSwap->currentData().toInt() : 0;
+    const int mv = m_sniffMv ? m_sniffMv->value() : 3300;
+    const int ms = m_sniffMs ? m_sniffMs->value() : 400;
+    sendCommandLine(QStringLiteral("tfcp sniff %1 %2 %3").arg(swap).arg(mv).arg(ms));
 }
 
 void ChargeProtocolPage::setWaveGroup(int group)
@@ -2130,8 +3038,8 @@ void ChargeProtocolPage::onError(const QString &message)
 
 void ChargeProtocolPage::onLogText(const QString &text)
 {
-    if (!text.isEmpty())
-        appendLog(text);
+    if (!text.isEmpty() && m_console)
+        m_console->appendRx(text);
 }
 
 void ChargeProtocolPage::onWaveBatch(quint8 group, quint8 channels, quint16 periodMs,
@@ -2202,22 +3110,8 @@ void ChargeProtocolPage::onWaveBatch(quint8 group, quint8 channels, quint16 peri
 
 void ChargeProtocolPage::appendLog(const QString &text)
 {
-    if (text.isEmpty())
-        return;
-
-    auto appendTo = [](QPlainTextEdit *edit, const QString &chunk) {
-        if (!edit)
-            return;
-        QTextCursor cursor = edit->textCursor();
-        cursor.movePosition(QTextCursor::End);
-        cursor.insertText(chunk);
-        edit->setTextCursor(cursor);
-        edit->ensureCursorVisible();
-    };
-    appendTo(m_logView, text);
-    appendTo(m_protocolPreview, text);
-    appendTo(m_parameterPreview, text);
-    appendTo(m_customPreview, text);
+    if (!text.isEmpty() && m_console)
+        m_console->appendLocal(text);
 }
 
 } // namespace dsto

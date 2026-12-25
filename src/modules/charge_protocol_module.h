@@ -12,7 +12,7 @@ public:
     QString title() const override { return QStringLiteral("充电协议"); }
     QString description() const override
     {
-        return QStringLiteral("通过 USB3 控制充电协议板，并实时显示 VBUS、CC1/CC2、D+/D- 电压曲线。");
+        return QStringLiteral("支持 TFCP / VOOC / SVOOC 等快充诱骗、参数调节、自定义命令与实时电压波形。");
     }
     QString iconName() const override { return QStringLiteral("zap"); }
     int order() const override { return 72; }
@@ -20,7 +20,7 @@ public:
     bool available() const override { return true; }
     QString category() const override { return QStringLiteral("开发调试"); }
     QSize preferredWindowSize() const override { return QSize(1340, 850); }
-    QSize minimumWindowSize() const override { return QSize(1160, 720); }
+    QSize minimumWindowSize() const override { return QSize(1100, 720); }
 
     QWidget *createPage(QWidget *parent) override;
 };

@@ -3,7 +3,6 @@
 #include "app/icons.h"
 #include "app/theme.h"
 #include "core/settings_store.h"
-#include "ui/sidebar.h"
 #include "ui/widgets/chevron_combo_box.h"
 #include "ui/widgets/glass_card.h"
 #include "ui/widgets/pill_button.h"
@@ -358,36 +357,28 @@ void DeviceUpgradePage::build()
     const Metrics &metrics = Theme::instance().metrics();
 
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(metrics.pagePadding, 16, metrics.pagePadding, 22);
-    root->setSpacing(14);
+    root->setContentsMargins(metrics.pagePadding, 14, metrics.pagePadding, 20);
+    root->setSpacing(12);
 
     root->addWidget(buildConnectionCard(this));
 
     auto *body = new QHBoxLayout;
     body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(14);
-    body->addWidget(buildNavigation(this));
 
-    m_stack = new QStackedWidget(this);
-    m_stack->setObjectName(QStringLiteral("upgradeStack"));
-    m_stack->addWidget(buildLibraryPage());
-    m_stack->addWidget(buildTaskPage());
-    m_stack->addWidget(buildLogPage());
-    body->addWidget(m_stack, 1);
+    QWidget *left = buildFirmwarePanel(this);
+    left->setMinimumWidth(350);
+    left->setMaximumWidth(430);
+    body->addWidget(left, 0);
+
+    auto *rightColumn = new QVBoxLayout;
+    rightColumn->setContentsMargins(0, 0, 0, 0);
+    rightColumn->setSpacing(12);
+    rightColumn->addWidget(buildTaskPanel(this), 0);
+    rightColumn->addWidget(buildLogCard(this), 1);
+    body->addLayout(rightColumn, 1);
+
     root->addLayout(body, 1);
-
-    selectTab(int(Tab::Library));
-}
-
-void DeviceUpgradePage::selectTab(int index)
-{
-    if (index < 0 || index >= m_pageNav.size())
-        return;
-    m_currentTab = index;
-    for (int i = 0; i < m_pageNav.size(); ++i)
-        m_pageNav[i]->setActive(i == index);
-    if (m_stack)
-        m_stack->setCurrentIndex(index);
 }
 
 QLabel *DeviceUpgradePage::makeLabel(const QString &text, int pixelSize, QFont::Weight weight,
@@ -486,71 +477,7 @@ QWidget *DeviceUpgradePage::buildConnectionCard(QWidget *parent)
     return card;
 }
 
-QWidget *DeviceUpgradePage::buildNavigation(QWidget *parent)
-{
-    auto *card = new GlassCard(parent);
-    card->setRadius(20);
-    card->setFixedWidth(184);
-    card->setContentMargins(QMargins(12, 14, 12, 14));
-    card->setSpacing(6);
-
-    QLabel *section = makeLabel(QStringLiteral("功能"), 10, QFont::DemiBold, Role::Faint, card);
-    QFont sectionFont = section->font();
-    sectionFont.setLetterSpacing(QFont::AbsoluteSpacing, 0.9);
-    section->setFont(sectionFont);
-    section->setContentsMargins(12, 0, 0, 4);
-    card->body()->addWidget(section);
-
-    const struct
-    {
-        const char *title;
-        const char *icon;
-        Tab tab;
-    } entries[] = {
-        {"固件库", "box", Tab::Library},
-        {"升级任务", "rocket", Tab::Task},
-        {"通信日志", "terminal", Tab::Log},
-    };
-    for (const auto &entry : entries) {
-        const int index = int(entry.tab);
-        auto *item = new SidebarItem(QStringLiteral("upgrade-page-%1").arg(index),
-                                     QString::fromLatin1(entry.icon),
-                                     QString::fromUtf8(entry.title), card);
-        connect(item, &QAbstractButton::clicked, this, [this, index]() { selectTab(index); });
-        card->body()->addWidget(item);
-        m_pageNav.append(item);
-    }
-    card->body()->addStretch(1);
-
-    auto *foot = new QFrame(card);
-    foot->setObjectName(QStringLiteral("upgradeHairline"));
-    foot->setFixedHeight(1);
-    card->body()->addWidget(foot);
-
-    QLabel *hint = makeLabel(QStringLiteral("连接设备与串口参数在顶部连接栏设置。"), 10, QFont::Normal,
-                             Role::Faint, card);
-    hint->setWordWrap(true);
-    hint->setContentsMargins(4, 2, 4, 2);
-    card->body()->addWidget(hint);
-
-    return card;
-}
-
-QWidget *DeviceUpgradePage::buildLibraryPage()
-{
-    auto *page = new QWidget(this);
-    auto *layout = new QHBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(14);
-
-    layout->addWidget(buildLibraryCard(page), 1);
-    QWidget *detail = buildFirmwareDetailCard(page);
-    detail->setFixedWidth(288);
-    layout->addWidget(detail);
-    return page;
-}
-
-QWidget *DeviceUpgradePage::buildLibraryCard(QWidget *parent)
+QWidget *DeviceUpgradePage::buildFirmwarePanel(QWidget *parent)
 {
     auto *card = new GlassCard(parent);
     card->setRadius(20);
@@ -560,7 +487,7 @@ QWidget *DeviceUpgradePage::buildLibraryCard(QWidget *parent)
     auto *header = new QHBoxLayout;
     header->setContentsMargins(0, 0, 0, 0);
     header->setSpacing(8);
-    header->addWidget(makeLabel(QStringLiteral("固件库"), 16, QFont::Bold, Role::Text, card));
+    header->addWidget(makeLabel(QStringLiteral("选择固件"), 15, QFont::Bold, Role::Text, card));
     m_libraryHintLabel = makeLabel(QStringLiteral("0 个固件包"), 10, QFont::DemiBold, Role::Faint,
                                    card);
     m_libraryHintLabel->setObjectName(QStringLiteral("upgradeHintChip"));
@@ -568,12 +495,27 @@ QWidget *DeviceUpgradePage::buildLibraryCard(QWidget *parent)
     header->addWidget(m_libraryHintLabel);
     header->addStretch(1);
 
+    m_openDirButton = new PillButton(QString(), QStringLiteral("folder"), card);
+    m_openDirButton->setVariant(PillButton::Variant::Ghost);
+    m_openDirButton->setPill(false);
+    m_openDirButton->setFixedHeight(30);
+    m_openDirButton->setFixedWidth(34);
+    m_openDirButton->setToolTip(QStringLiteral("打开固件库目录"));
+    connect(m_openDirButton, &QAbstractButton::clicked, this,
+            &DeviceUpgradePage::openLibraryDirectory);
+    header->addWidget(m_openDirButton);
+    card->body()->addLayout(header);
+
+    auto *filterRow = new QHBoxLayout;
+    filterRow->setContentsMargins(0, 0, 0, 0);
+    filterRow->setSpacing(8);
+    filterRow->addWidget(makeLabel(QStringLiteral("设备筛选"), 11, QFont::Normal, Role::Muted, card));
     m_deviceFilterCombo = new ChevronComboBox(card);
     m_deviceFilterCombo->setFixedHeight(30);
-    m_deviceFilterCombo->setMinimumWidth(140);
     m_deviceFilterCombo->setFont(uiFont(11));
     m_deviceFilterCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    m_deviceFilterCombo->setMinimumContentsLength(12);
+    m_deviceFilterCombo->setMinimumContentsLength(10);
+    m_deviceFilterCombo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     m_deviceFilterCombo->setToolTip(QStringLiteral("按设备型号筛选固件库；组内按版本从高到低排序"));
     connect(m_deviceFilterCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this](int index) {
@@ -582,18 +524,8 @@ QWidget *DeviceUpgradePage::buildLibraryCard(QWidget *parent)
                 m_deviceFilterKey = m_deviceFilterCombo->itemData(index).toString();
                 populateFirmwareList();
             });
-    header->addWidget(m_deviceFilterCombo, 0, Qt::AlignVCenter);
-
-    m_openDirButton = new PillButton(QStringLiteral("打开目录"), QStringLiteral("folder"), card);
-    m_openDirButton->setVariant(PillButton::Variant::Ghost);
-    m_openDirButton->setPill(false);
-    m_openDirButton->setTextPixelSize(11);
-    m_openDirButton->setIconSize(13);
-    m_openDirButton->setFixedHeight(30);
-    connect(m_openDirButton, &QAbstractButton::clicked, this,
-            &DeviceUpgradePage::openLibraryDirectory);
-    header->addWidget(m_openDirButton);
-    card->body()->addLayout(header);
+    filterRow->addWidget(m_deviceFilterCombo, 1);
+    card->body()->addLayout(filterRow);
 
     auto *panel = new QFrame(card);
     panel->setObjectName(QStringLiteral("firmwarePanel"));
@@ -620,6 +552,46 @@ QWidget *DeviceUpgradePage::buildLibraryCard(QWidget *parent)
     m_libraryStack->addWidget(buildEmptyLibraryState(m_libraryStack));
     panelLayout->addWidget(m_libraryStack);
     card->body()->addWidget(panel, 1);
+
+    auto *targetPanel = new QFrame(card);
+    targetPanel->setObjectName(QStringLiteral("upgradeTargetPanel"));
+    auto *targetLayout = new QHBoxLayout(targetPanel);
+    targetLayout->setContentsMargins(12, 10, 12, 10);
+    targetLayout->setSpacing(10);
+
+    m_fwIconBadge = new QLabel(targetPanel);
+    m_fwIconBadge->setFixedSize(36, 36);
+    m_fwIconBadge->setAlignment(Qt::AlignCenter);
+    targetLayout->addWidget(m_fwIconBadge, 0, Qt::AlignTop);
+
+    auto *textBox = new QWidget(targetPanel);
+    textBox->setAttribute(Qt::WA_TranslucentBackground, true);
+    auto *textColumn = new QVBoxLayout(textBox);
+    textColumn->setContentsMargins(0, 0, 0, 0);
+    textColumn->setSpacing(3);
+    m_fwNameLabel = makeLabel(QStringLiteral("未选择固件包"), 12, QFont::DemiBold, Role::Text,
+                              textBox);
+    m_fwNameLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_fwNameLabel->setWordWrap(true);
+    textColumn->addWidget(m_fwNameLabel);
+    m_fwInfoLabel = makeLabel(QStringLiteral("请从左侧列表选择或添加固件包"), 11, QFont::Normal,
+                              Role::Muted, textBox);
+    m_fwInfoLabel->setWordWrap(true);
+    textColumn->addWidget(m_fwInfoLabel);
+    m_fwExtraLabel = makeLabel(QString(), 10, QFont::Normal, Role::Faint, textBox);
+    m_fwExtraLabel->setWordWrap(true);
+    m_fwExtraLabel->setVisible(false);
+    textColumn->addWidget(m_fwExtraLabel);
+    m_fwMetaLabel = makeLabel(QStringLiteral("选中固件后显示 Payload / V3F+V5F 范围与 CRC16"),
+                              10, QFont::Normal, Role::Muted, textBox);
+    m_fwMetaLabel->setWordWrap(true);
+    textColumn->addWidget(m_fwMetaLabel);
+    m_fwErrorLabel = makeLabel(QString(), 10, QFont::Normal, Role::Danger, textBox);
+    m_fwErrorLabel->setWordWrap(true);
+    m_fwErrorLabel->setVisible(false);
+    textColumn->addWidget(m_fwErrorLabel);
+    targetLayout->addWidget(textBox, 1);
+    card->body()->addWidget(targetPanel);
 
     auto *footer = new QHBoxLayout;
     footer->setContentsMargins(0, 0, 0, 0);
@@ -677,111 +649,14 @@ QWidget *DeviceUpgradePage::buildEmptyLibraryState(QWidget *parent)
     return empty;
 }
 
-QWidget *DeviceUpgradePage::buildFirmwareDetailCard(QWidget *parent)
+QWidget *DeviceUpgradePage::buildTaskPanel(QWidget *parent)
 {
     auto *card = new GlassCard(parent);
     card->setRadius(20);
-    card->setContentMargins(QMargins(20, 16, 20, 16));
-    card->setSpacing(12);
+    card->setContentMargins(QMargins(20, 14, 20, 14));
+    card->setSpacing(10);
 
-    card->body()->addWidget(makeLabel(QStringLiteral("固件详情"), 14, QFont::DemiBold, Role::Text,
-                                      card));
-
-    auto *hero = new QFrame(card);
-    hero->setObjectName(QStringLiteral("upgradeDetailHero"));
-    auto *heroLayout = new QHBoxLayout(hero);
-    heroLayout->setContentsMargins(14, 12, 14, 12);
-    heroLayout->setSpacing(12);
-
-    m_detailIconBadge = new QLabel(hero);
-    m_detailIconBadge->setFixedSize(44, 44);
-    m_detailIconBadge->setAlignment(Qt::AlignCenter);
-    heroLayout->addWidget(m_detailIconBadge, 0, Qt::AlignVCenter);
-
-    auto *heroTextBox = new QWidget(hero);
-    heroTextBox->setAttribute(Qt::WA_TranslucentBackground, true);
-    auto *heroText = new QVBoxLayout(heroTextBox);
-    heroText->setContentsMargins(0, 0, 0, 0);
-    heroText->setSpacing(3);
-    m_detailNameLabel = makeLabel(QStringLiteral("未选择固件包"), 13, QFont::DemiBold, Role::Text,
-                                  heroTextBox);
-    m_detailNameLabel->setWordWrap(true);
-    m_detailNameLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    heroText->addWidget(m_detailNameLabel);
-    m_detailSubLabel = makeLabel(QStringLiteral("从左侧列表选择一个固件包"), 11, QFont::Normal,
-                                 Role::Muted, heroTextBox);
-    m_detailSubLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    heroText->addWidget(m_detailSubLabel);
-    heroLayout->addWidget(heroTextBox, 1, Qt::AlignVCenter);
-    card->body()->addWidget(hero);
-
-    m_detailErrorLabel = makeLabel(QString(), 11, QFont::Normal, Role::Danger, card);
-    m_detailErrorLabel->setWordWrap(true);
-    m_detailErrorLabel->setVisible(false);
-    card->body()->addWidget(m_detailErrorLabel);
-
-    auto *infoBlock = new QFrame(card);
-    infoBlock->setObjectName(QStringLiteral("upgradeDetailBlock"));
-    auto *infoLayout = new QVBoxLayout(infoBlock);
-    infoLayout->setContentsMargins(14, 12, 14, 12);
-    infoLayout->setSpacing(9);
-    auto addDetailRow = [this, infoBlock, infoLayout](const QString &caption,
-                                                      QLabel **valueLabel) {
-        auto *row = new QHBoxLayout;
-        row->setContentsMargins(0, 0, 0, 0);
-        row->setSpacing(8);
-        row->addWidget(makeLabel(caption, 11, QFont::Normal, Role::Faint, infoBlock), 0,
-                       Qt::AlignVCenter);
-        QLabel *value = makeLabel(QStringLiteral("—"), 12, QFont::DemiBold, Role::Text,
-                                  infoBlock);
-        value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        value->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        row->addWidget(value, 1);
-        *valueLabel = value;
-        infoLayout->addLayout(row);
-    };
-    addDetailRow(QStringLiteral("适用设备"), &m_detailDeviceValue);
-    addDetailRow(QStringLiteral("固件版本"), &m_detailVersionValue);
-    addDetailRow(QStringLiteral("文件大小"), &m_detailSizeValue);
-    addDetailRow(QStringLiteral("Payload"), &m_detailPayloadValue);
-    addDetailRow(QStringLiteral("升级范围"), &m_detailScopeValue);
-    addDetailRow(QStringLiteral("CRC16"), &m_detailCrcValue);
-    addDetailRow(QStringLiteral("添加时间"), &m_detailTimeValue);
-    card->body()->addWidget(infoBlock);
-
-    m_detailExtraLabel = makeLabel(QString(), 11, QFont::Normal, Role::Faint, card);
-    m_detailExtraLabel->setWordWrap(true);
-    m_detailExtraLabel->setVisible(false);
-    card->body()->addWidget(m_detailExtraLabel);
-
-    card->body()->addStretch(1);
-
-    auto *hairline = new QFrame(card);
-    hairline->setObjectName(QStringLiteral("upgradeHairline"));
-    hairline->setFixedHeight(1);
-    card->body()->addWidget(hairline);
-
-    QLabel *hint = makeLabel(QStringLiteral("固件文件保存在本地固件库目录中。"), 10, QFont::Normal,
-                             Role::Faint, card);
-    hint->setWordWrap(true);
-    card->body()->addWidget(hint);
-    return card;
-}
-
-QWidget *DeviceUpgradePage::buildTaskPage()
-{
-    auto *page = new QWidget(this);
-    auto *layout = new QHBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(14);
-
-    auto *card = new GlassCard(page);
-    card->setRadius(20);
-    card->setContentMargins(QMargins(22, 18, 22, 18));
-    card->setSpacing(12);
-
-    card->body()->addWidget(makeLabel(QStringLiteral("升级任务"), 16, QFont::Bold, Role::Text,
-                                      card));
+    card->body()->addWidget(makeLabel(QStringLiteral("设备与升级"), 15, QFont::Bold, Role::Text, card));
 
     auto *deviceRow = new QHBoxLayout;
     deviceRow->setContentsMargins(0, 0, 0, 0);
@@ -804,48 +679,10 @@ QWidget *DeviceUpgradePage::buildTaskPage()
     addInfoTile(QStringLiteral("设备版本"), &m_versionValue);
     card->body()->addLayout(deviceRow);
 
-    auto *targetBlock = new QVBoxLayout;
-    targetBlock->setContentsMargins(0, 0, 0, 0);
-    targetBlock->setSpacing(6);
-    targetBlock->addWidget(makeLabel(QStringLiteral("目标固件"), 10, QFont::Normal, Role::Faint,
-                                     card));
-
-    auto *targetPanel = new QFrame(card);
-    targetPanel->setObjectName(QStringLiteral("upgradeTargetPanel"));
-    targetPanel->setMinimumHeight(88);
-    auto *targetLayout = new QHBoxLayout(targetPanel);
-    targetLayout->setContentsMargins(16, 12, 16, 12);
-    targetLayout->setSpacing(14);
-
-    m_fwIconBadge = new QLabel(targetPanel);
-    m_fwIconBadge->setFixedSize(40, 40);
-    m_fwIconBadge->setAlignment(Qt::AlignCenter);
-    targetLayout->addWidget(m_fwIconBadge, 0, Qt::AlignVCenter);
-
-    auto *textBox = new QWidget(targetPanel);
-    textBox->setAttribute(Qt::WA_TranslucentBackground, true);
-    auto *textColumn = new QVBoxLayout(textBox);
-    textColumn->setContentsMargins(0, 0, 0, 0);
-    textColumn->setSpacing(3);
-    m_fwNameLabel = makeLabel(QStringLiteral("未选择固件包"), 14, QFont::DemiBold, Role::Text,
-                              textBox);
-    m_fwNameLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    textColumn->addWidget(m_fwNameLabel);
-    m_fwInfoLabel = makeLabel(QStringLiteral("请从固件库页面选择或添加固件包"), 11, QFont::Normal,
-                              Role::Muted, textBox);
-    m_fwInfoLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    textColumn->addWidget(m_fwInfoLabel);
-    m_fwExtraLabel = makeLabel(QString(), 10, QFont::Normal, Role::Faint, textBox);
-    m_fwExtraLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    m_fwExtraLabel->setVisible(false);
-    textColumn->addWidget(m_fwExtraLabel);
-    m_fwErrorLabel = makeLabel(QString(), 11, QFont::Normal, Role::Danger, textBox);
-    m_fwErrorLabel->setWordWrap(true);
-    m_fwErrorLabel->setVisible(false);
-    textColumn->addWidget(m_fwErrorLabel);
-    targetLayout->addWidget(textBox, 1, Qt::AlignVCenter);
-    targetBlock->addWidget(targetPanel);
-    card->body()->addLayout(targetBlock);
+    m_matchHintLabel = makeLabel(QStringLiteral("连接设备后自动校验固件型号与版本匹配"),
+                                 11, QFont::DemiBold, Role::Muted, card);
+    m_matchHintLabel->setWordWrap(true);
+    card->body()->addWidget(m_matchHintLabel);
 
     auto *progressBox = new QWidget(card);
     progressBox->setAttribute(Qt::WA_TranslucentBackground, true);
@@ -906,84 +743,15 @@ QWidget *DeviceUpgradePage::buildTaskPage()
     buttonRow->addWidget(m_startButton);
     card->body()->addLayout(buttonRow);
 
-    layout->addWidget(card, 1);
-
-    QWidget *guide = buildGuidanceCard(page);
-    guide->setFixedWidth(288);
-    layout->addWidget(guide);
-    return page;
-}
-
-QWidget *DeviceUpgradePage::buildGuidanceCard(QWidget *parent)
-{
-    auto *card = new GlassCard(parent);
-    card->setRadius(20);
-    card->setContentMargins(QMargins(20, 16, 20, 16));
-    card->setSpacing(12);
-
-    card->body()->addWidget(makeLabel(QStringLiteral("升级须知"), 14, QFont::DemiBold, Role::Text,
-                                      card));
-
-    const struct
-    {
-        const char *title;
-        const char *desc;
-    } items[] = {
-        {"保持连接与供电", "升级过程中请勿断开设备或关闭工具。"},
-        {"选择匹配固件", "根据设备型号选择对应固件包，避免跨型号写入。"},
-        {"双核安全写入", "双核 OTA 包会依次写入 V3F 与 V5F 分区。"},
-        {"自动校验版本", "写入完成后设备将重启并校验升级后的版本。"},
-    };
-    int index = 1;
-    for (const auto &item : items) {
-        auto *row = new QHBoxLayout;
-        row->setContentsMargins(0, 0, 0, 0);
-        row->setSpacing(10);
-        QLabel *badge = makeLabel(QString::number(index), 11, QFont::DemiBold, Role::Accent, card);
-        badge->setObjectName(QStringLiteral("upgradeGuideBadge"));
-        badge->setFixedSize(24, 24);
-        badge->setAlignment(Qt::AlignCenter);
-        row->addWidget(badge, 0, Qt::AlignTop);
-
-        auto *textColumn = new QVBoxLayout;
-        textColumn->setContentsMargins(0, 0, 0, 0);
-        textColumn->setSpacing(2);
-        textColumn->addWidget(makeLabel(QString::fromUtf8(item.title), 12, QFont::DemiBold,
-                                         Role::Text, card));
-        QLabel *desc = makeLabel(QString::fromUtf8(item.desc), 11, QFont::Normal, Role::Muted,
-                                 card);
-        desc->setWordWrap(true);
-        textColumn->addWidget(desc);
-        row->addLayout(textColumn, 1);
-        card->body()->addLayout(row);
-        ++index;
-    }
-
-    card->body()->addStretch(1);
-
-    auto *hairline = new QFrame(card);
-    hairline->setObjectName(QStringLiteral("upgradeHairline"));
-    hairline->setFixedHeight(1);
-    card->body()->addWidget(hairline);
-
-    QLabel *hint = makeLabel(QStringLiteral("遇异常请查看“通信日志”定位原因。"), 10, QFont::Normal,
-                             Role::Faint, card);
-    hint->setWordWrap(true);
-    card->body()->addWidget(hint);
     return card;
 }
 
-QWidget *DeviceUpgradePage::buildLogPage()
+QWidget *DeviceUpgradePage::buildLogCard(QWidget *parent)
 {
-    auto *page = new QWidget(this);
-    auto *layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(0);
-
-    auto *card = new GlassCard(page);
+    auto *card = new GlassCard(parent);
     card->setRadius(20);
-    card->setContentMargins(QMargins(22, 16, 22, 20));
-    card->setSpacing(12);
+    card->setContentMargins(QMargins(20, 12, 20, 14));
+    card->setSpacing(10);
 
     auto smallButton = [card](const QString &text, const QString &icon) {
         auto *button = new PillButton(text, icon, card);
@@ -998,7 +766,7 @@ QWidget *DeviceUpgradePage::buildLogPage()
     auto *header = new QHBoxLayout;
     header->setContentsMargins(0, 0, 0, 0);
     header->setSpacing(8);
-    header->addWidget(makeLabel(QStringLiteral("通信日志"), 16, QFont::Bold, Role::Text, card));
+    header->addWidget(makeLabel(QStringLiteral("通信日志"), 15, QFont::Bold, Role::Text, card));
     QLabel *chip = makeLabel(QStringLiteral("协议交互与升级日志"), 10, QFont::DemiBold,
                              Role::Faint, card);
     chip->setObjectName(QStringLiteral("upgradeHintChip"));
@@ -1041,8 +809,7 @@ QWidget *DeviceUpgradePage::buildLogPage()
     m_logView->setPlaceholderText(QStringLiteral("连接设备并开始升级后，这里显示协议交互与升级日志"));
     card->body()->addWidget(m_logView, 1);
 
-    layout->addWidget(card, 1);
-    return page;
+    return card;
 }
 
 void DeviceUpgradePage::refreshTheme()
@@ -1142,11 +909,6 @@ void DeviceUpgradePage::refreshTheme()
         entry.label->setPalette(labelPalette);
     }
 
-    for (SidebarItem *item : std::as_const(m_pageNav)) {
-        if (item)
-            item->refreshTheme();
-    }
-
     if (m_deviceBadge) {
         m_deviceBadge->setPixmap(icons::pixmap(QStringLiteral("rocket"), palette.accent, 21));
         m_deviceBadge->setStyleSheet(
@@ -1223,11 +985,48 @@ void DeviceUpgradePage::applyUiState()
         m_removeButton->setEnabled(!busy && m_selectedRow >= 0 && m_selectedRow < m_library.size());
 
     if (m_startButton) {
-        m_startButton->setEnabled(!busy);
+        const bool ready = !busy && portOpen && m_selectedValid;
+        m_startButton->setEnabled(ready);
         m_startButton->setText(busy ? QStringLiteral("升级中…") : QStringLiteral("开始升级"));
+        if (busy)
+            m_startButton->setToolTip(QStringLiteral("正在升级，请稍候"));
+        else if (!portOpen)
+            m_startButton->setToolTip(QStringLiteral("请先点击顶部“连接设备”"));
+        else if (!m_selectedValid)
+            m_startButton->setToolTip(QStringLiteral("请先在左侧选择有效的固件包"));
+        else
+            m_startButton->setToolTip(QStringLiteral("开始将选中固件写入设备"));
     }
     if (m_cancelButton)
         m_cancelButton->setEnabled(busy);
+
+    if (m_matchHintLabel) {
+        const Palette &palette = Theme::instance().palette();
+        QColor color = palette.textMuted;
+        QString text;
+        if (busy) {
+            color = palette.warning;
+            text = QStringLiteral("正在升级，请保持设备连接稳定");
+        } else if (!portOpen) {
+            text = QStringLiteral("连接设备后自动校验固件型号与版本匹配");
+        } else if (!m_selectedValid || m_selectedRow < 0 || m_selectedRow >= m_library.size()) {
+            text = QStringLiteral("固件未就绪：请先选择有效的固件包");
+        } else {
+            const QString precheckError =
+                m_controller->precheckUpgrade(m_library.at(m_selectedRow).image);
+            if (precheckError.isEmpty()) {
+                color = palette.success;
+                text = QStringLiteral("设备与固件匹配，可开始升级");
+            } else {
+                color = palette.warning;
+                text = precheckError;
+            }
+        }
+        m_matchHintLabel->setText(text);
+        QPalette labelPalette = m_matchHintLabel->palette();
+        labelPalette.setColor(QPalette::WindowText, color);
+        m_matchHintLabel->setPalette(labelPalette);
+    }
 }
 
 void DeviceUpgradePage::updateTopStatus()
@@ -1394,16 +1193,6 @@ void DeviceUpgradePage::updateTargetFirmwareWidgets()
                 .arg(Theme::withAlpha(color, dark ? 0.16 : 0.11).name(QColor::HexArgb),
                      Theme::withAlpha(color, dark ? 0.28 : 0.20).name(QColor::HexArgb)));
     };
-    auto applyDetailBadge = [this, dark](const QColor &color) {
-        if (!m_detailIconBadge)
-            return;
-        m_detailIconBadge->setPixmap(icons::pixmap(QStringLiteral("box"), color, 22));
-        m_detailIconBadge->setStyleSheet(
-            QStringLiteral("QLabel { background-color: %1; border: 1px solid %2;"
-                           " border-radius: 12px; }")
-                .arg(Theme::withAlpha(color, dark ? 0.16 : 0.11).name(QColor::HexArgb),
-                     Theme::withAlpha(color, dark ? 0.28 : 0.20).name(QColor::HexArgb)));
-    };
     auto applyColor = [](QLabel *label, const QColor &color) {
         if (!label)
             return;
@@ -1417,131 +1206,82 @@ void DeviceUpgradePage::updateTargetFirmwareWidgets()
         label->setText(text);
         label->setToolTip(tip);
     };
-    auto resetDetail = [&]() {
-        setValue(m_detailDeviceValue, QStringLiteral("—"));
-        setValue(m_detailVersionValue, QStringLiteral("—"));
-        setValue(m_detailSizeValue, QStringLiteral("—"));
-        setValue(m_detailPayloadValue, QStringLiteral("—"));
-        setValue(m_detailScopeValue, QStringLiteral("—"));
-        setValue(m_detailCrcValue, QStringLiteral("—"));
-        setValue(m_detailTimeValue, QStringLiteral("—"));
-        setValue(m_detailExtraLabel, QString());
-        setValue(m_detailErrorLabel, QString());
-        if (m_detailExtraLabel)
-            m_detailExtraLabel->setVisible(false);
-        if (m_detailErrorLabel)
-            m_detailErrorLabel->setVisible(false);
-    };
 
     const QColor mutedText = Theme::blend(palette.textMuted, palette.text, 0.22);
 
     if (m_selectedRow < 0 || m_selectedRow >= m_library.size()) {
         applyBadge(palette.textMuted);
-        applyDetailBadge(palette.textMuted);
         applyColor(m_fwNameLabel, mutedText);
         applyColor(m_fwInfoLabel, palette.textMuted);
-        applyColor(m_detailSubLabel, palette.textMuted);
-        m_fwNameLabel->setText(QStringLiteral("未选择固件包"));
-        m_fwNameLabel->setToolTip(QString());
-        m_fwInfoLabel->setText(QStringLiteral("请从固件库页面选择或添加固件包"));
-        m_fwInfoLabel->setToolTip(QString());
+        setValue(m_fwNameLabel, QStringLiteral("未选择固件包"));
+        setValue(m_fwInfoLabel, QStringLiteral("请从左侧列表选择或添加固件包"));
         m_fwExtraLabel->setText(QString());
-        m_fwExtraLabel->setToolTip(QString());
         m_fwExtraLabel->setVisible(false);
         m_fwErrorLabel->setText(QString());
         m_fwErrorLabel->setVisible(false);
-        setValue(m_detailNameLabel, QStringLiteral("未选择固件包"));
-        setValue(m_detailSubLabel, QStringLiteral("从左侧列表选择一个固件包"));
-        resetDetail();
+        setValue(m_fwMetaLabel, QStringLiteral("选中固件后显示 Payload / V3F+V5F 范围与 CRC16"));
         return;
     }
 
     const LibraryEntry &entry = m_library.at(m_selectedRow);
     const FirmwareImage &image = entry.image;
-    m_fwNameLabel->setText(entry.fileName);
-    m_fwNameLabel->setToolTip(entry.filePath);
-    setValue(m_detailNameLabel, entry.fileName, entry.filePath);
-    setValue(m_detailTimeValue,
-             entry.addedTime.isValid()
-                 ? entry.addedTime.toString(QStringLiteral("yyyy-MM-dd HH:mm"))
-                 : QStringLiteral("—"),
-             entry.addedTime.isValid()
-                 ? entry.addedTime.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))
-                 : QString());
+    setValue(m_fwNameLabel, entry.fileName, entry.filePath);
 
     if (!image.valid) {
         applyBadge(palette.danger);
-        applyDetailBadge(palette.danger);
         applyColor(m_fwNameLabel, palette.text);
         applyColor(m_fwInfoLabel, palette.danger);
-        applyColor(m_detailSubLabel, palette.danger);
-        m_fwInfoLabel->setText(QStringLiteral("无效固件包"));
-        m_fwInfoLabel->setToolTip(image.error);
+        setValue(m_fwInfoLabel, QStringLiteral("无效固件包"), image.error);
         m_fwExtraLabel->setText(QString());
         m_fwExtraLabel->setVisible(false);
-        m_fwErrorLabel->setText(image.error);
+        setValue(m_fwErrorLabel, image.error);
         m_fwErrorLabel->setVisible(true);
-        setValue(m_detailSubLabel, QStringLiteral("固件包校验失败"));
-        resetDetail();
-        setValue(m_detailTimeValue,
-                 entry.addedTime.isValid()
-                     ? entry.addedTime.toString(QStringLiteral("yyyy-MM-dd HH:mm"))
-                     : QStringLiteral("—"),
-                 entry.addedTime.isValid()
-                     ? entry.addedTime.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))
-                     : QString());
-        setValue(m_detailErrorLabel, image.error);
-        if (m_detailErrorLabel)
-            m_detailErrorLabel->setVisible(true);
+        setValue(m_fwMetaLabel, QStringLiteral("校验失败：%1").arg(image.error));
         return;
     }
 
     applyBadge(palette.accent);
-    applyDetailBadge(palette.accent);
     applyColor(m_fwNameLabel, palette.text);
     applyColor(m_fwInfoLabel, mutedText);
-    applyColor(m_detailSubLabel, palette.textMuted);
     m_fwErrorLabel->setText(QString());
     m_fwErrorLabel->setVisible(false);
-    m_fwInfoLabel->setText(QStringLiteral("%1 · 版本 %2 · %3")
-                               .arg(image.deviceType, image.version,
-                                    formatByteSize(image.fileSize)));
+    setValue(m_fwInfoLabel, QStringLiteral("%1 · 版本 %2 · %3")
+                                 .arg(image.deviceType, image.version,
+                                      formatByteSize(image.fileSize)));
     m_fwInfoLabel->setToolTip(QStringLiteral("设备类型：%1\n版本：%2\n文件大小：%3 字节\nPayload：%4 字节")
                                   .arg(image.deviceType, image.version)
                                   .arg(image.fileSize)
                                   .arg(image.payloadSize));
     QString extra;
     if (image.dualCore) {
-        extra = QStringLiteral("双核 OTA（V3F %1 + V5F %2）· CRC %3")
-                    .arg(formatByteSize(image.v3fSize), formatByteSize(image.v5fSize),
-                         formatHex16(image.computedCrc));
+        extra = QStringLiteral("双核 OTA：V3F %1 + V5F %2")
+                    .arg(formatByteSize(image.v3fSize), formatByteSize(image.v5fSize));
     } else {
-        extra = QStringLiteral("单核固件 · Payload %1 · CRC %2")
-                    .arg(formatByteSize(image.payloadSize), formatHex16(image.computedCrc));
+        extra = QStringLiteral("单核固件 · Payload %1").arg(formatByteSize(image.payloadSize));
     }
-    m_fwExtraLabel->setText(extra);
-    m_fwExtraLabel->setToolTip(extra);
+    setValue(m_fwExtraLabel, extra, extra);
     m_fwExtraLabel->setVisible(true);
 
-    setValue(m_detailSubLabel, QStringLiteral("版本 %1 · %2").arg(image.version,
-                                                                formatByteSize(image.fileSize)));
-    setValue(m_detailDeviceValue, image.deviceType, image.deviceType);
-    setValue(m_detailVersionValue, image.version, image.version);
-    const QString sizeText = formatByteSize(image.fileSize);
-    setValue(m_detailSizeValue, sizeText, QStringLiteral("%1 字节").arg(image.fileSize));
-    const QString payloadText = formatByteSize(image.payloadSize);
-    setValue(m_detailPayloadValue, payloadText, QStringLiteral("%1 字节").arg(image.payloadSize));
-    setValue(m_detailScopeValue, image.dualCore ? QStringLiteral("双核 OTA")
-                                                : QStringLiteral("单核固件"));
-    setValue(m_detailCrcValue, formatHex16(image.computedCrc));
-    const QString detailExtra = image.dualCore
-                                    ? QStringLiteral("分区 V3F %1 / V5F %2")
-                                          .arg(formatByteSize(image.v3fSize),
-                                               formatByteSize(image.v5fSize))
-                                    : QStringLiteral("仅包含主控固件，按设备型号写入");
-    setValue(m_detailExtraLabel, detailExtra);
-    if (m_detailExtraLabel)
-        m_detailExtraLabel->setVisible(true);
+    auto hexRange = [](quint32 offset, quint32 size) {
+        const quint32 end = size > 0 ? offset + size - 1u : offset;
+        return QStringLiteral("0x%1–0x%2")
+            .arg(QString::number(offset, 16).toUpper(),
+                 QString::number(end, 16).toUpper());
+    };
+    // 固件镜像结构为 256 B BIN_INFO 头 + payload；双核偏移字段对应包内文件偏移。
+    const QString scopeText = image.dualCore
+        ? QStringLiteral("范围(文件偏移)：\nV3F %1\nV5F %2")
+              .arg(hexRange(image.v3fOffset, image.v3fSize),
+                   hexRange(image.v5fOffset, image.v5fSize))
+        : QStringLiteral("Payload 文件范围：%1").arg(hexRange(256u, image.payloadSize));
+    const QString metaText =
+        QStringLiteral("%1\nCRC16：%2 · 添加：%3")
+            .arg(scopeText,
+                 formatHex16(image.computedCrc),
+                 entry.addedTime.isValid()
+                     ? entry.addedTime.toString(QStringLiteral("MM-dd HH:mm"))
+                     : QStringLiteral("—"));
+    setValue(m_fwMetaLabel, metaText, entry.filePath);
 }
 
 void DeviceUpgradePage::updateProgressWidgets(qint64 written, qint64 total, int blocks,
@@ -1792,7 +1532,7 @@ void DeviceUpgradePage::populateDeviceFilter()
     int widest = 0;
     for (int i = 0; i < m_deviceFilterCombo->count(); ++i)
         widest = qMax(widest, metrics.horizontalAdvance(m_deviceFilterCombo->itemText(i)));
-    m_deviceFilterCombo->setFixedWidth(qBound(140, widest + 60, 280));
+    m_deviceFilterCombo->setMinimumWidth(qBound(140, widest + 50, 260));
 }
 
 void DeviceUpgradePage::updateFirmwareGroupMarkers()

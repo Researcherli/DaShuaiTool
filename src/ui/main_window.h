@@ -27,9 +27,6 @@ public:
     /// 打开指定页面或模块功能视图（id 为 home / settings / 已注册模块 id）
     void showPage(const QString &id);
 
-    /// 打开外部 Markdown 文件或文件夹（文件关联 / 命令行）
-    void openMarkdownPath(const QString &path);
-
 protected:
     void showEvent(QShowEvent *event) override;
     void changeEvent(QEvent *event) override;
