@@ -256,7 +256,9 @@ public:
         painter->drawText(timeRect, Qt::AlignVCenter | Qt::AlignRight, time);
 
         const qreal textLeft = iconBox.right() + 12.0;
-        const qreal textWidth = qMax<qreal>(20.0, timeRect.left() - 10.0 - textLeft);
+        // 第一行文件名避让右上角时间；第二行副标题独占整行宽度，不再扣减时间宽度。
+        const qreal titleWidth = qMax<qreal>(20.0, timeRect.left() - 10.0 - textLeft);
+        const qreal subWidth = qMax<qreal>(20.0, card.right() - 14.0 - textLeft);
         const QFont titleFont = uiFont(13, QFont::DemiBold);
         const QFont subtitleFont = uiFont(11);
         const QFontMetrics titleMetrics(titleFont);
@@ -264,16 +266,16 @@ public:
 
         painter->setFont(titleFont);
         painter->setPen(invalid ? palette.danger : palette.text);
-        painter->drawText(QRectF(textLeft, card.top() + 10.0, textWidth, 18.0),
+        painter->drawText(QRectF(textLeft, card.top() + 10.0, titleWidth, 18.0),
                           Qt::AlignVCenter | Qt::AlignLeft,
-                          titleMetrics.elidedText(title, Qt::ElideMiddle, int(textWidth)));
+                          titleMetrics.elidedText(title, Qt::ElideMiddle, int(titleWidth)));
 
         painter->setFont(subtitleFont);
         painter->setPen(invalid ? Theme::blend(palette.danger, palette.textMuted, 0.35)
                                 : Theme::blend(palette.textMuted, palette.text, 0.15));
-        painter->drawText(QRectF(textLeft, card.top() + 31.0, textWidth, 17.0),
+        painter->drawText(QRectF(textLeft, card.top() + 31.0, subWidth, 17.0),
                           Qt::AlignVCenter | Qt::AlignLeft,
-                          subtitleMetrics.elidedText(subtitle, Qt::ElideRight, int(textWidth)));
+                          subtitleMetrics.elidedText(subtitle, Qt::ElideRight, int(subWidth)));
 
         painter->restore();
     }
@@ -367,16 +369,16 @@ void DeviceUpgradePage::build()
     body->setSpacing(14);
 
     QWidget *left = buildFirmwarePanel(this);
-    left->setMinimumWidth(350);
-    left->setMaximumWidth(430);
-    body->addWidget(left, 0);
+    left->setMinimumWidth(450);
+    left->setMaximumWidth(720);
+    body->addWidget(left, 1);
 
     auto *rightColumn = new QVBoxLayout;
     rightColumn->setContentsMargins(0, 0, 0, 0);
     rightColumn->setSpacing(12);
     rightColumn->addWidget(buildTaskPanel(this), 0);
     rightColumn->addWidget(buildLogCard(this), 1);
-    body->addLayout(rightColumn, 1);
+    body->addLayout(rightColumn, 2);
 
     root->addLayout(body, 1);
 }
@@ -481,7 +483,7 @@ QWidget *DeviceUpgradePage::buildFirmwarePanel(QWidget *parent)
 {
     auto *card = new GlassCard(parent);
     card->setRadius(20);
-    card->setContentMargins(QMargins(22, 16, 22, 18));
+    card->setContentMargins(QMargins(16, 14, 16, 16));
     card->setSpacing(12);
 
     auto *header = new QHBoxLayout;
@@ -568,8 +570,8 @@ QWidget *DeviceUpgradePage::buildFirmwarePanel(QWidget *parent)
     textBox->setAttribute(Qt::WA_TranslucentBackground, true);
     auto *textColumn = new QVBoxLayout(textBox);
     textColumn->setContentsMargins(0, 0, 0, 0);
-    textColumn->setSpacing(3);
-    m_fwNameLabel = makeLabel(QStringLiteral("未选择固件包"), 12, QFont::DemiBold, Role::Text,
+    textColumn->setSpacing(4);
+    m_fwNameLabel = makeLabel(QStringLiteral("未选择固件包"), 13, QFont::DemiBold, Role::Text,
                               textBox);
     m_fwNameLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_fwNameLabel->setWordWrap(true);
@@ -578,15 +580,15 @@ QWidget *DeviceUpgradePage::buildFirmwarePanel(QWidget *parent)
                               Role::Muted, textBox);
     m_fwInfoLabel->setWordWrap(true);
     textColumn->addWidget(m_fwInfoLabel);
-    m_fwExtraLabel = makeLabel(QString(), 10, QFont::Normal, Role::Faint, textBox);
+    m_fwExtraLabel = makeLabel(QString(), 11, QFont::Normal, Role::Faint, textBox);
     m_fwExtraLabel->setWordWrap(true);
     m_fwExtraLabel->setVisible(false);
     textColumn->addWidget(m_fwExtraLabel);
     m_fwMetaLabel = makeLabel(QStringLiteral("选中固件后显示 Payload / V3F+V5F 范围与 CRC16"),
-                              10, QFont::Normal, Role::Muted, textBox);
+                              11, QFont::Normal, Role::Muted, textBox);
     m_fwMetaLabel->setWordWrap(true);
     textColumn->addWidget(m_fwMetaLabel);
-    m_fwErrorLabel = makeLabel(QString(), 10, QFont::Normal, Role::Danger, textBox);
+    m_fwErrorLabel = makeLabel(QString(), 11, QFont::Normal, Role::Danger, textBox);
     m_fwErrorLabel->setWordWrap(true);
     m_fwErrorLabel->setVisible(false);
     textColumn->addWidget(m_fwErrorLabel);
@@ -767,11 +769,6 @@ QWidget *DeviceUpgradePage::buildLogCard(QWidget *parent)
     header->setContentsMargins(0, 0, 0, 0);
     header->setSpacing(8);
     header->addWidget(makeLabel(QStringLiteral("通信日志"), 15, QFont::Bold, Role::Text, card));
-    QLabel *chip = makeLabel(QStringLiteral("协议交互与升级日志"), 10, QFont::DemiBold,
-                             Role::Faint, card);
-    chip->setObjectName(QStringLiteral("upgradeHintChip"));
-    chip->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
-    header->addWidget(chip);
     header->addStretch(1);
 
     m_hexCheck = new QCheckBox(QStringLiteral("HEX"), card);
@@ -1270,18 +1267,18 @@ void DeviceUpgradePage::updateTargetFirmwareWidgets()
     };
     // 固件镜像结构为 256 B BIN_INFO 头 + payload；双核偏移字段对应包内文件偏移。
     const QString scopeText = image.dualCore
-        ? QStringLiteral("范围(文件偏移)：\nV3F %1\nV5F %2")
+        ? QStringLiteral("V3F 文件范围：%1\nV5F 文件范围：%2")
               .arg(hexRange(image.v3fOffset, image.v3fSize),
                    hexRange(image.v5fOffset, image.v5fSize))
-        : QStringLiteral("Payload 文件范围：%1").arg(hexRange(256u, image.payloadSize));
+        : QStringLiteral("Payload 范围：%1（文件偏移）").arg(hexRange(256u, image.payloadSize));
     const QString metaText =
-        QStringLiteral("%1\nCRC16：%2 · 添加：%3")
-            .arg(scopeText,
-                 formatHex16(image.computedCrc),
-                 entry.addedTime.isValid()
-                     ? entry.addedTime.toString(QStringLiteral("MM-dd HH:mm"))
-                     : QStringLiteral("—"));
-    setValue(m_fwMetaLabel, metaText, entry.filePath);
+        QStringLiteral("%1\nCRC16：%2").arg(scopeText, formatHex16(image.computedCrc));
+    const QString tip = entry.filePath
+                        + QStringLiteral("\n添加时间：%1")
+                              .arg(entry.addedTime.isValid()
+                                       ? entry.addedTime.toString(QStringLiteral("yyyy-MM-dd HH:mm"))
+                                       : QStringLiteral("—"));
+    setValue(m_fwMetaLabel, metaText, tip);
 }
 
 void DeviceUpgradePage::updateProgressWidgets(qint64 written, qint64 total, int blocks,
