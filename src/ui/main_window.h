@@ -40,6 +40,7 @@ private:
     void navigateToInternal(const QString &id, bool animated);
     void enterMainPage(const QString &id, bool animated);
     void enterModuleView(const QString &id, bool animated);
+    bool leaveActiveModule();
     void showSettings();
     void updateTitleFor(const QString &id);
     void restoreWindowState();

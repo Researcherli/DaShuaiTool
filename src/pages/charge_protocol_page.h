@@ -9,6 +9,8 @@
 #include <QWidget>
 #include <QtGlobal>
 
+#include "core/module.h"
+
 class QCheckBox;
 class QAbstractButton;
 class QComboBox;
@@ -29,13 +31,15 @@ class SegmentSwitcher;
 class StatusPill;
 
 /// 充电协议工作台：顶部连接栏 + 协议调试/电压波形切换 + 右侧常驻输出与自定义命令。
-class ChargeProtocolPage : public QWidget
+class ChargeProtocolPage : public QWidget, public ModulePageSession
 {
     Q_OBJECT
 
 public:
     explicit ChargeProtocolPage(QWidget *parent = nullptr);
     ~ChargeProtocolPage() override;
+
+    bool releaseForLeave(QString *reason = nullptr) override;
 
 private:
     enum class Role { Text, Muted, Faint, Accent, Success, Warning, Danger };

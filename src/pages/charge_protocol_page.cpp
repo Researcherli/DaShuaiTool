@@ -2998,6 +2998,16 @@ void ChargeProtocolPage::disconnectDevice()
     applyDisconnectedUi(false);
 }
 
+bool ChargeProtocolPage::releaseForLeave(QString *reason)
+{
+    Q_UNUSED(reason);
+    const bool hadClient = hasClient();
+    disconnectDevice();
+    if (hadClient)
+        appendLog(QStringLiteral("[资源释放] 离开充电协议页，已自动断开设备连接\n"));
+    return true;
+}
+
 bool ChargeProtocolPage::sendCommandLine(const QString &line)
 {
     const QString trimmed = line.trimmed();

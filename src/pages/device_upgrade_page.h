@@ -9,6 +9,7 @@
 
 #include "core/device_upgrade_controller.h"
 #include "core/firmware_image.h"
+#include "core/module.h"
 #include "core/upgrade_protocol.h"
 
 class QCheckBox;
@@ -26,13 +27,15 @@ class StatusPill;
 class ThinProgressBar;
 
 /// 设备升级页：单屏工作台（固件选择 + 设备与升级进度 + 常驻通信日志）。
-class DeviceUpgradePage : public QWidget
+class DeviceUpgradePage : public QWidget, public ModulePageSession
 {
     Q_OBJECT
 
 public:
     explicit DeviceUpgradePage(QWidget *parent = nullptr);
     ~DeviceUpgradePage() override;
+
+    bool releaseForLeave(QString *reason = nullptr) override;
 
 private:
     enum class Role { Text, Muted, Faint, Accent, Success, Warning, Danger };

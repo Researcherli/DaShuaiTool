@@ -38,6 +38,7 @@ public:
 
     QString currentId() const { return m_currentId; }
     QWidget *currentPage() const;
+    QWidget *page(const QString &id) const { return m_pages.value(id, nullptr); }
 
 signals:
     void pageChanged(const QString &id);

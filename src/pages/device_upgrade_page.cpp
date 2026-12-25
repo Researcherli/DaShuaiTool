@@ -1422,6 +1422,29 @@ void DeviceUpgradePage::onConnectClicked()
     m_controller->openDevice(port, baud);
 }
 
+bool DeviceUpgradePage::releaseForLeave(QString *reason)
+{
+    if (m_controller && m_controller->isUpgrading()) {
+        if (reason) {
+            *reason = QStringLiteral(
+                "固件升级正在进行中，直接断开串口可能导致设备升级失败。\n"
+                "请等待升级完成，或先点击「取消升级」后再离开。");
+        }
+        return false;
+    }
+
+    if (m_controller) {
+        const bool hadOpenPort = m_controller->isOpen();
+        m_controller->closeDevice();
+        m_portOpen = m_controller->isOpen();
+        updateTopStatus();
+        applyUiState();
+        if (hadOpenPort)
+            appendLog(QStringLiteral("串口已断开（离开升级页自动释放）"));
+    }
+    return true;
+}
+
 void DeviceUpgradePage::ensureLibraryDirectory()
 {
     if (m_libraryDir.isEmpty()) {

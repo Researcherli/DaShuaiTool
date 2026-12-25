@@ -9,6 +9,20 @@ class QWidget;
 
 namespace dsto {
 
+/// 模块页面可选实现的独占资源生命周期接口。
+///
+/// 路由器缓存页面而不析构，若页面持有串口等独占设备，仅靠隐藏页面不会释放设备。
+/// 外壳在离开模块路由（返回主页、切换模块、进入设置、关闭窗口）前调用本接口。
+class ModulePageSession
+{
+public:
+    virtual ~ModulePageSession() = default;
+
+    /// 释放本页占用的独占资源。若正在执行不可硬断的任务（如刷机升级），
+    /// 填写拒绝原因并返回 false，外壳将取消本次离开操作。
+    virtual bool releaseForLeave(QString *reason = nullptr) = 0;
+};
+
 /// 功能模块契约。
 ///
 /// 这是整个框架的扩展点：以后每新增一个「工具」，只需实现本接口并注册到

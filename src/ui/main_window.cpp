@@ -16,6 +16,7 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QHBoxLayout>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QScreen>
 #include <QStackedWidget>
@@ -180,6 +181,8 @@ void MainWindow::enterMainPage(const QString &id, bool animated)
 {
     if (!m_router)
         return;
+    if (!leaveActiveModule())
+        return;
 
     setMinimumSize(baseMinimumSize());
     m_body->setCurrentWidget(m_mainView);
@@ -209,6 +212,8 @@ void MainWindow::enterModuleView(const QString &id, bool animated)
         return;
     Module *module = ModuleRegistry::instance().find(id);
     if (!module)
+        return;
+    if (id != m_currentId && !leaveActiveModule())
         return;
 
     const bool inMainView = m_body->currentWidget() == m_mainView && m_sidebar->isVisible();
@@ -263,6 +268,9 @@ void MainWindow::recordRecent(const QString &id)
 
 void MainWindow::showSettings()
 {
+    if (m_currentId != QStringLiteral("settings") && !leaveActiveModule())
+        return;
+
     if (!m_settingsPage) {
         m_settingsPage = new SettingsPage(m_body);
         m_body->addWidget(m_settingsPage);
@@ -361,8 +369,32 @@ void MainWindow::changeEvent(QEvent *event)
     QMainWindow::changeEvent(event);
 }
 
+bool MainWindow::leaveActiveModule()
+{
+    if (!m_router || !ModuleRegistry::instance().find(m_currentId))
+        return true;
+
+    QWidget *page = m_router->page(m_currentId);
+    auto *session = dynamic_cast<ModulePageSession *>(page);
+    if (!session)
+        return true;
+
+    QString reason;
+    if (session->releaseForLeave(&reason))
+        return true;
+
+    QMessageBox::warning(this, QStringLiteral("暂时不能离开"),
+                         reason.isEmpty() ? QStringLiteral("当前页面仍有任务正在进行。") : reason);
+    return false;
+}
+
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (!leaveActiveModule()) {
+        event->ignore();
+        return;
+    }
+
     QString savePage = m_currentId;
     if (ModuleRegistry::instance().find(savePage))
         savePage = m_lastPage;
