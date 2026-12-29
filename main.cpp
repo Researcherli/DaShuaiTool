@@ -4,6 +4,7 @@
 #include "core/module_registry.h"
 #include "modules/charge_protocol_module.h"
 #include "modules/device_upgrade_module.h"
+#include "modules/logic_timing_module.h"
 #include "ui/main_window.h"
 #include "ui/splash.h"
 
@@ -62,6 +63,7 @@ int main(int argc, char *argv[])
     // 注册功能模块：新增工具只需在这里加一行
     dsto::ModuleRegistry::instance().add(std::make_unique<dsto::ChargeProtocolModule>());
     dsto::ModuleRegistry::instance().add(std::make_unique<dsto::DeviceUpgradeModule>());
+    dsto::ModuleRegistry::instance().add(std::make_unique<dsto::LogicTimingModule>());
 
     // 构建期工具：--export-icon=目录，导出各尺寸图标 PNG
     for (const QString &argument : arguments) {

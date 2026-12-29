@@ -5,7 +5,7 @@ project(DaSTo VERSION 0.1.24 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Svg Network SerialPort)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Svg Network SerialPort Core5Compat)
 
 qt_standard_project_setup()
 
@@ -38,6 +38,10 @@ set(DSTO_SOURCES
     src/core/upgrade_protocol.cpp
     src/core/device_upgrade_controller.h
     src/core/device_upgrade_controller.cpp
+    src/core/logic_waveform_data.h
+    src/core/logic_waveform_data.cpp
+    src/core/logic_transition_model.h
+    src/core/logic_transition_model.cpp
 
     src/platform/window_chrome.h
     src/platform/window_chrome.cpp
@@ -65,6 +69,8 @@ set(DSTO_SOURCES
     src/ui/widgets/feature_tile.cpp
     src/ui/widgets/thin_progress_bar.h
     src/ui/widgets/thin_progress_bar.cpp
+    src/ui/widgets/logic_waveform_view.h
+    src/ui/widgets/logic_waveform_view.cpp
     src/ui/widgets/charge_wave_plot.h
     src/ui/widgets/charge_wave_plot.cpp
     src/ui/widgets/status_pill.h
@@ -80,11 +86,15 @@ set(DSTO_SOURCES
     src/pages/charge_protocol_page.cpp
     src/pages/device_upgrade_page.h
     src/pages/device_upgrade_page.cpp
+    src/pages/logic_timing_page.h
+    src/pages/logic_timing_page.cpp
 
     src/modules/charge_protocol_module.h
     src/modules/charge_protocol_module.cpp
     src/modules/device_upgrade_module.h
     src/modules/device_upgrade_module.cpp
+    src/modules/logic_timing_module.h
+    src/modules/logic_timing_module.cpp
 )
 
 # Windows 可执行文件图标（资源管理器与桌面快捷方式都会用它）
@@ -110,6 +120,7 @@ target_link_libraries(DaSTo
         Qt6::Svg
         Qt6::Network
         Qt6::SerialPort
+        Qt6::Core5Compat
 )
 
 if(WIN32)
@@ -117,6 +128,28 @@ if(WIN32)
     target_link_libraries(DaSTo PRIVATE dwmapi shell32)
 endif()
 
+
+if(DSTO_BUILD_TESTS)
+    enable_testing()
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
+
+    qt_add_executable(tst_logic_waveform_data
+        tests/test_logic_waveform_data.cpp
+        src/core/logic_waveform_data.h
+        src/core/logic_waveform_data.cpp
+    )
+
+    target_include_directories(tst_logic_waveform_data PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(tst_logic_waveform_data
+        PRIVATE
+            Qt6::Core
+            Qt6::Gui
+            Qt6::Core5Compat
+            Qt6::Test
+    )
+
+    add_test(NAME logic_waveform_data COMMAND tst_logic_waveform_data)
+endif()
 install(TARGETS DaSTo
     BUNDLE  DESTINATION .
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
