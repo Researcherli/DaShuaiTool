@@ -1,7 +1,9 @@
 #pragma once
 
+#include <QByteArray>
 #include <QMainWindow>
 
+class QSizeGrip;
 class QStackedWidget;
 
 namespace dsto {
@@ -29,9 +31,11 @@ public:
 
 protected:
     void showEvent(QShowEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     void changeEvent(QEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
+    bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
 
 private:
     void setupUi();
@@ -56,6 +60,7 @@ private:
     SettingsPage *m_settingsPage = nullptr;
     Router *m_router = nullptr;
     WindowChrome *m_chrome = nullptr;
+    QSizeGrip *m_sizeGrip = nullptr;
     QString m_currentId;
     QString m_lastPage;
 };

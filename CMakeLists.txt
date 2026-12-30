@@ -42,6 +42,9 @@ set(DSTO_SOURCES
     src/core/logic_waveform_data.cpp
     src/core/logic_transition_model.h
     src/core/logic_transition_model.cpp
+    src/core/sbq_daq_protocol.h
+    src/core/sbq_adc_client.h
+    src/core/sbq_adc_client.cpp
 
     src/platform/window_chrome.h
     src/platform/window_chrome.cpp
@@ -73,6 +76,8 @@ set(DSTO_SOURCES
     src/ui/widgets/logic_waveform_view.cpp
     src/ui/widgets/charge_wave_plot.h
     src/ui/widgets/charge_wave_plot.cpp
+    src/ui/widgets/sbq_scope_plot.h
+    src/ui/widgets/sbq_scope_plot.cpp
     src/ui/widgets/status_pill.h
     src/ui/widgets/status_pill.cpp
     src/ui/widgets/chevron_combo_box.h
@@ -88,6 +93,8 @@ set(DSTO_SOURCES
     src/pages/device_upgrade_page.cpp
     src/pages/logic_timing_page.h
     src/pages/logic_timing_page.cpp
+    src/pages/sbq_daq_page.h
+    src/pages/sbq_daq_page.cpp
 
     src/modules/charge_protocol_module.h
     src/modules/charge_protocol_module.cpp
@@ -95,6 +102,8 @@ set(DSTO_SOURCES
     src/modules/device_upgrade_module.cpp
     src/modules/logic_timing_module.h
     src/modules/logic_timing_module.cpp
+    src/modules/sbq_daq_module.h
+    src/modules/sbq_daq_module.cpp
 )
 
 # Windows 可执行文件图标（资源管理器与桌面快捷方式都会用它）

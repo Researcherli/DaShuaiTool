@@ -18,22 +18,38 @@
 #include <QHBoxLayout>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QResizeEvent>
 #include <QScreen>
+#include <QSizeGrip>
 #include <QStackedWidget>
 #include <QVBoxLayout>
 #include <QWindow>
 
 #include <utility>
 
+#ifdef Q_OS_WIN
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#  include <windowsx.h>
+#endif
+
 namespace dsto {
 namespace {
-constexpr int kResizeBorder = 6;
-constexpr int kDefaultWidth = 1000;
-constexpr int kDefaultHeight = 640;
+constexpr int kResizeBorder = 8;
+constexpr int kMinimumWidth = 920;
+constexpr int kMinimumHeight = 600;
+constexpr int kDefaultWidth = 1120;
+constexpr int kDefaultHeight = 720;
+constexpr int kWindowSizeRevision = 1;
 
 QSize baseMinimumSize()
 {
-    return QSize(kDefaultWidth, kDefaultHeight);
+    return QSize(kMinimumWidth, kMinimumHeight);
 }
 }
 
@@ -47,7 +63,7 @@ MainWindow::MainWindow(QWidget *parent)
     setAttribute(Qt::WA_TranslucentBackground, true);
     setAttribute(Qt::WA_NoSystemBackground, true);
     setMinimumSize(baseMinimumSize());
-    resize(1280, 812);
+    resize(kDefaultWidth, kDefaultHeight);
 
     setupUi();
     setupRoutes();
@@ -73,6 +89,11 @@ void MainWindow::setupUi()
 {
     m_backdrop = new Backdrop(this);
     setCentralWidget(m_backdrop);
+
+    m_sizeGrip = new QSizeGrip(m_backdrop);
+    m_sizeGrip->setFixedSize(14, 14);
+    m_sizeGrip->setToolTip(QStringLiteral("拖动调整窗口大小"));
+    m_sizeGrip->raise();
 
     // 标题栏横跨整个窗口，下面是可切换的主体（工作台/模块功能视图/设置）
     auto *rootLayout = new QVBoxLayout(m_backdrop);
@@ -224,10 +245,11 @@ void MainWindow::enterModuleView(const QString &id, bool animated)
         m_lastPage = QStringLiteral("home");
     }
 
-    QSize minimum = baseMinimumSize();
-    const QSize moduleMinimum = module->minimumWindowSize();
-    minimum.setWidth(qMax(minimum.width(), moduleMinimum.width()));
-    minimum.setHeight(qMax(minimum.height(), moduleMinimum.height()));
+    QSize minimum = module->minimumWindowSize();
+    if (minimum.isEmpty())
+        minimum = baseMinimumSize();
+    minimum.setWidth(qMax(minimum.width(), 760));
+    minimum.setHeight(qMax(minimum.height(), 520));
     setMinimumSize(minimum);
 
     m_body->setCurrentWidget(m_mainView);
@@ -316,8 +338,12 @@ void MainWindow::updateTitleFor(const QString &id)
     if (Module *module = ModuleRegistry::instance().find(id)) {
         const QColor tint = module->tint().isValid() ? module->tint() : palette.accent;
         m_titleBar->setTitle(module->title());
-        m_titleBar->setSubtitle(module->available() ? module->category()
-                                                    : QStringLiteral("规划中"));
+        QString subtitle;
+        if (!module->available())
+            subtitle = QStringLiteral("规划中");
+        else if (id != QStringLiteral("sbq-daq"))
+            subtitle = module->category();
+        m_titleBar->setSubtitle(subtitle);
         m_titleBar->setModuleBadge(module->iconName(), tint);
         setWindowTitle(QStringLiteral("%1 - DaSTo").arg(module->title()));
         setWindowIcon(icons::icon(module->iconName(), tint, 64));
@@ -333,9 +359,40 @@ void MainWindow::updateTitleFor(const QString &id)
 
 void MainWindow::restoreWindowState()
 {
+    const int sizeRevision =
+        SettingsStore::instance().integer(QStringLiteral("window/sizeRevision"), 0);
+    if (sizeRevision < kWindowSizeRevision) {
+        SettingsStore::instance().setInt(QStringLiteral("window/sizeRevision"), kWindowSizeRevision);
+        if (QScreen *screen = QGuiApplication::primaryScreen()) {
+            const QRect available = screen->availableGeometry();
+            QSize target = QSize(kDefaultWidth, kDefaultHeight).boundedTo(available.size());
+            const QSize minTarget = minimumSize().boundedTo(available.size());
+            target = target.expandedTo(minTarget);
+            resize(target);
+            move(available.center() - rect().center());
+        }
+        return;
+    }
+
     const QByteArray geometry = SettingsStore::instance().bytes(QStringLiteral("window/geometry"));
-    if (!geometry.isEmpty()) {
-        restoreGeometry(geometry);
+    if (!geometry.isEmpty() && restoreGeometry(geometry)) {
+        if (!isMaximized() && !isMinimized()) {
+            QScreen *screen = QGuiApplication::screenAt(frameGeometry().center());
+            if (!screen)
+                screen = QGuiApplication::primaryScreen();
+            if (screen) {
+                const QRect available = screen->availableGeometry();
+                QSize target = size().boundedTo(available.size());
+                const QSize minTarget = minimumSize().boundedTo(available.size());
+                target = target.expandedTo(minTarget);
+                QRect clamped(QPoint(x(), y()), target);
+                clamped.moveTo(qBound(available.left(), clamped.left(),
+                                      available.left() + available.width() - clamped.width()),
+                                qBound(available.top(), clamped.top(),
+                                      available.top() + available.height() - clamped.height()));
+                setGeometry(clamped);
+            }
+        }
         return;
     }
 
@@ -343,6 +400,58 @@ void MainWindow::restoreWindowState()
         const QRect available = screen->availableGeometry();
         move(available.center() - rect().center());
     }
+}
+
+void MainWindow::resizeEvent(QResizeEvent *event)
+{
+    QMainWindow::resizeEvent(event);
+    if (m_sizeGrip) {
+        m_sizeGrip->move(width() - m_sizeGrip->width(), height() - m_sizeGrip->height());
+        m_sizeGrip->raise();
+    }
+}
+
+bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, qintptr *result)
+{
+#ifdef Q_OS_WIN
+    if (eventType == "windows_generic_MSG" && message && result
+        && !isMaximized() && !isFullScreen()) {
+        MSG *msg = static_cast<MSG *>(message);
+        if (msg->message == WM_NCHITTEST) {
+            POINT pt{GET_X_LPARAM(msg->lParam), GET_Y_LPARAM(msg->lParam)};
+            RECT rc{};
+            if (::ScreenToClient(msg->hwnd, &pt) && ::GetClientRect(msg->hwnd, &rc)) {
+                const int border = qMax(6, qRound(8.0 * devicePixelRatioF()));
+                const int w = rc.right - rc.left;
+                const int h = rc.bottom - rc.top;
+                const bool left = pt.x >= 0 && pt.x < border;
+                const bool right = pt.x <= w && pt.x >= w - border;
+                const bool top = pt.y >= 0 && pt.y < border;
+                const bool bottom = pt.y <= h && pt.y >= h - border;
+                if (top || bottom || left || right) {
+                    if (top && left)
+                        *result = HTTOPLEFT;
+                    else if (top && right)
+                        *result = HTTOPRIGHT;
+                    else if (bottom && left)
+                        *result = HTBOTTOMLEFT;
+                    else if (bottom && right)
+                        *result = HTBOTTOMRIGHT;
+                    else if (left)
+                        *result = HTLEFT;
+                    else if (right)
+                        *result = HTRIGHT;
+                    else if (top)
+                        *result = HTTOP;
+                    else
+                        *result = HTBOTTOM;
+                    return true;
+                }
+            }
+        }
+    }
+#endif
+    return QMainWindow::nativeEvent(eventType, message, result);
 }
 
 void MainWindow::showEvent(QShowEvent *event)
@@ -363,6 +472,8 @@ void MainWindow::changeEvent(QEvent *event)
         m_titleBar->setMaximized(maximized);
         if (m_backdrop)
             m_backdrop->setRounded(!maximized);
+        if (m_sizeGrip)
+            m_sizeGrip->setVisible(!maximized);
         if (m_chrome)
             m_chrome->refresh();
     }
@@ -408,7 +519,8 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
-    // 无边框窗口的边缘缩放：在事件到达目标控件之前拦截左键按下
+#ifndef Q_OS_WIN
+    // 非 Windows 平台的无边框窗口边缘缩放回退
     if (event->type() == QEvent::MouseButtonPress && isVisible() && isActiveWindow()
         && !isMaximized()) {
         auto *mouse = static_cast<QMouseEvent *>(event);
@@ -438,6 +550,7 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
             }
         }
     }
+#endif
 
     return QMainWindow::eventFilter(watched, event);
 }
