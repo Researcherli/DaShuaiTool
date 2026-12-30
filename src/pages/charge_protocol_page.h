@@ -50,11 +50,9 @@ private:
     void build();
     QWidget *buildConnectionBar(QWidget *parent);
     QWidget *buildProtocolWorkbench();
-    QWidget *buildQuickCard(QWidget *parent);
-    QWidget *buildProtocolLaunchCard(QWidget *parent);
+    QWidget *buildProtocolWorkspaceCard(QWidget *parent);
     QWidget *buildParameterCard(QWidget *parent);
     QWidget *buildTfcpCard(QWidget *parent);
-    QWidget *buildVsCard(QWidget *parent);
     QWidget *buildWaveView();
     QWidget *buildValueCard(QWidget *parent);
     QWidget *buildStatusCard(QWidget *parent);
@@ -94,7 +92,6 @@ private:
     void disconnectDevice();
     bool sendCommandLine(const QString &line);
     void sendQuickInfo();
-    void sendVsConfig();
     void sendTfcpVset();
     void sendTfcpSniff();
     void setWaveGroup(int group);
@@ -148,6 +145,7 @@ private:
     QHash<QString, QAbstractButton *> m_protoTiles;
     QLabel *m_activeProtoLabel = nullptr;
     QLabel *m_protoHintLabel = nullptr;
+    PillButton *m_readStatusButton = nullptr;
     QSpinBox *m_fixIndex = nullptr;
     PillButton *m_fixButton = nullptr;
     QComboBox *m_adjDir = nullptr;
@@ -161,12 +159,6 @@ private:
     QComboBox *m_sniffSwap = nullptr;
     QSpinBox *m_sniffMv = nullptr;
     QSpinBox *m_sniffMs = nullptr;
-
-    QWidget *m_vsPanel = nullptr;
-    QLabel *m_vsTitleLabel = nullptr;
-    QComboBox *m_vsSwap = nullptr;
-    QSpinBox *m_vsMv = nullptr;
-    PillButton *m_vsInfoButton = nullptr;
 
     ChargeConsolePanel *m_console = nullptr;
     QScrollArea *m_controlScroll = nullptr;
